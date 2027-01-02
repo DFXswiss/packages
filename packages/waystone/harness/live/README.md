@@ -1,6 +1,6 @@
 # EXPERIMENTAL Waystone live end-to-end harness (opt-in, localhost only)
 
-**Experimental rules, not Bitcoin consensus.** This harness runs the whole Waystone regtest experiment on real services
+**The published Waystone BIP drafts, not active on Bitcoin; the coins have no value.** This harness runs the whole Waystone regtest experiment on real services
 with a real browser on one disposable machine, and records what it proves. Synthetic keys and regtest coins only;
 nothing is published, deployed or exposed beyond `127.0.0.1`.
 
@@ -13,10 +13,17 @@ The app's passkey wallet → `/wallet/waystone`, its live section (only while wa
 → `WaystoneLiveWallet` of `@dfx.swiss/wallet` (disposable keys on the device only) → front-api (forwards `/v1/wallet/*`
 to `WALLET_API_URL`) → wallet-api `POST /v1/wallet/waystone/regtest/live/{address,faucet,prepare,submit}` and
 `GET …/live/account` → the sync service, which relays to the patched node only through `generateblock` → the patched
-node of [`../regtest-node`](../regtest-node/README.md) → waystone.info of [`../explorer`](../explorer/README.md).
+node and the site of [waystoneinfo/waystone.info](https://github.com/waystoneinfo/waystone.info/blob/develop/harness/site/README.md).
 
-The parts are DFXswiss/packages#376 (this branch), DFXswiss/wallet-api#210, DFXswiss/front-api#94 and DFXswiss/app#2231,
-all on the branch `feat/waystone-regtest-01a286a3`.
+That repository holds the network's own code and defines the Waystone standard
+(<https://waystone.info/standard/>); there is no copy of the code here. [`waystone-info.sh`](waystone-info.sh) fetches
+the commit that `src/__tests__/fixtures/waystone.info/manifest.json` names, or copies the local checkout in
+`WAYSTONE_INFO_DIR`, which must be outside the state directory's own checkout. A failed fetch keeps the checkout before.
+Below, `run-site.sh` is `harness/site/run-site.sh` of that checkout.
+
+The parts are this checkout of DFXswiss/packages and `develop` of DFXswiss/wallet-api, front-api and app
+(`WAYSTONE_LIVE_BRANCH` names another branch that all three have). Every request and answer of the live path names the
+rules version of the [standard](https://waystone.info/standard/) (`rulesVersion`).
 
 ## Run (root on a disposable Ubuntu machine, for example a work VM; Node.js 24)
 
@@ -30,7 +37,7 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
 
 1. `npm ci` and the build of `@dfx.swiss/core`, `react`, `wallet` and `waystone` of this checkout, then `npm pack` of
    the four into the state directory (never published);
-2. `../site/run-site.sh up` with `WAYSTONE_BLOCK_INTERVAL_S=0` (no block producer during the tests) and
+2. the checkout of waystone.info, then `run-site.sh up` with `WAYSTONE_BLOCK_INTERVAL_S=0` (no block producer during the tests) and
    `WAYSTONE_SYNC_USER=root` (patched node `-waystoneexperimental=1` on `127.0.0.1:18443`, waystone.info on
    `127.0.0.1:4080`, electrs, explorer backend, status service, each as its own system user behind the site's
    loopback-only firewall rules); the site's `node-target` (`18443 <path of the walletsync login>`) becomes the sync
@@ -60,9 +67,10 @@ WAYSTONE_HARNESS=1 bash packages/waystone/harness/live/run-live.sh down    # sto
    listed as info).
 
 The per-run database passwords and session secret are random, stay in `<state>/run/env` (mode 0600) and are never
-printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`). `down` stops every process, removes the
-database container, runs `../site/run-site.sh down` and deletes the state directory; the evidence directory
-stays. The build cache of the patched node (`WAYSTONE_CORE_DIR`, see `../regtest-node`) stays as well.
+printed. State: `WAYSTONE_LIVE_DIR` (default `/var/lib/waystone-live`), marked by `up` with the file
+`.created-by-run-live`; a directory without that file is never used, changed or deleted. `down` stops every process, removes the
+database container, runs `run-site.sh down` and deletes the state directory; the evidence directory
+stays. The build cache of the patched node (`WAYSTONE_CORE_DIR`, see its [README](https://github.com/waystoneinfo/waystone.info/blob/develop/harness/regtest-node/README.md)) stays as well.
 
 ## Contract test
 
@@ -78,19 +86,27 @@ a missing field of an answer fails in minutes. First, there is no anonymous fund
 without a session (the packed `WalletApi` without a token) and with a forged bearer or basic credential, at wallet-api
 and, with the full stack, through front-api. Accounts are registered through wallet-api's real passkey ceremony with a
 software passkey ([`lib/soft-passkey.mjs`](lib/soft-passkey.mjs): P-256, attestation `none`, origin
-`http://localhost:3001`). For each key type: `address()` answers exactly the address, scriptPubKey and key type the
+`http://localhost:3001`). For the one key type, that of the wallet profile of the
+[standard](https://waystone.info/standard/): `address()` answers exactly the address, scriptPubKey and key type the
 client computed; faucet to `paid`; every field and type of the account answer ([`lib/account-shape.mjs`](lib/account-shape.mjs));
-a payment to `confirmed` with txid and block hash; and the mapping of the real server's refusals by `WaystoneLiveWallet`:
+a payment whose tampered copy wallet-api refuses first (`400 WaystoneWitnessInvalid` → `waystone-live-submit-refused`)
+to `confirmed` with txid and block hash; requests of an earlier rules generation (`503 WaystoneNodeUnavailable`) and its
+key types (`400 WaystoneKeyTypeRetired`), which change nothing; and the mapping of the real server's refusals by `WaystoneLiveWallet`:
 `WaystoneAddressMissing` (faucet before the address) → `waystone-live-no-address`, `WaystoneDestinationInvalid` →
 `waystone-live-destination-invalid`, `WaystoneAmountInvalid` below 1000 and above the maximum →
 `waystone-live-amount-invalid`, `WaystonePrepareNotFound` → `waystone-live-prepare-expired`, a replayed submit `409
-WaystonePrepareUsed` → `waystone-live-prepare-used`, `409 WaystoneUtxoLocked` → `waystone-live-utxo-locked`, the third
+WaystonePrepareUsed` with no second payment in the account, `409 WaystoneUtxoLocked` → `waystone-live-utxo-locked`, the third
 faucet request `429 WaystoneFaucetLimited` with `retryAfter` → `waystone-faucet-limited`. With the full stack (`up`) one
 case runs through front-api. `up --services-only` skips front-api, the app and the explorer: it starts the patched node
 alone, as the explorer would (same user, firewall rule, data directory and flags). `test` runs the contract test first
 and starts the browser suite only when it passed. Its report: `contract.junit.xml` in the evidence directory.
 
 ## The spec
+
+**It does not run against the present app.** The app replaced its live section (`waystone-live-*`) by the Waystone row of
+the wallet, and the spec still drives the former section: `test` runs the contract test, then the browser suite fails at
+its first look at that section. The app covers its own Waystone path in `e2e-stack/specs/`. The spec follows the contract
+of the present rules version and needs only the new names of the UI in `lib/contract.mjs` and the steps around them.
 
 `test` copies [`waystone-live.spec.ts`](waystone-live.spec.ts), its configuration and `lib/` into the harness copy of
 the app as `e2e-stack/waystone-live/` and runs it with the app's own Playwright, so that it imports the app's passkey
@@ -100,31 +116,30 @@ from that checkout instead of copying them. Two browser contexts each register t
 the faucet and makes the payments, wallet B is the second own P2MR address they go to (the live wallet has one address
 per account). The cases run in this order:
 
-| Case                        | What it proves                                                                                                                                                                                                                                                         |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `anonymous-funding-refused` | no public faucet: the live faucet without a session and with a forged bearer answers `401`, at wallet-api and through front-api; A's fresh passkey session without a registered address gets `409 WaystoneAddressMissing`                                              |
-| `receive-and-faucet`        | two new passkey wallets, the live section reached through Settings, the key type, P2MR receive addresses (`bcrt1z…`), A's faucet request `paid` and A's balance                                                                                                        |
-| `tampered-signature`        | A's submit is intercepted in the browser and one signature byte flipped ([`lib/tamper.mjs`](lib/tamper.mjs)); wallet-api queues it, the node refuses the block and the payment row shows `rejected` with `block-script-verify-flag-failed (Invalid Schnorr signature)` |
-| `confirmed-payment`         | A pays B: the row is `confirmed`; txid, block hash and height from the UI equal the explorer API's (`/api/tx/:txid`, `/api/block/:hash`, `/txids`); the app's explorer links open the tx and block pages; B's balance shows the coins                                  |
-| `replay-submit`             | the submit of the confirmed payment sent again: `409 WaystonePrepareUsed`                                                                                                                                                                                              |
-| `double-spend-lock`         | while A's prepared payment's submit is held, a prepare that needs every coin of the account: `409 WaystoneUtxoLocked`; then the held payment confirms                                                                                                                  |
-| `node-outage`               | `sync stop`, a payment is submitted (`queued`), `node stop`, `sync start`: the section shows the node as unavailable and the payment stays `queued` for 20 s; `node start`: it confirms                                                                                |
-| `vanilla-node-503`          | `vanilla on` (the same binary with `-waystoneexperimental=0` on `127.0.0.1:18543`; wallet-api and the sync service restarted against it): `503 WaystoneNodeUnavailable`, the section shows the node as unavailable; `vanilla off` restores                             |
-| `switch-off`                | `switch off` sets the switch in the built `loc.js` of the harness copy and restarts: `403 WalletFeatureDisabled` on the live routes, no settings entry, no live section; `switch on` restores                                                                          |
-| `faucet-limit`              | further faucet calls of A end with `429 WaystoneFaucetLimited` and its `retryAfter`                                                                                                                                                                                    |
+| Case                        | What it proves                                                                                                                                                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `anonymous-funding-refused` | no public faucet: the live faucet without a session and with a forged bearer answers `401`, at wallet-api and through front-api; A's fresh passkey session without a registered address gets `409 WaystoneAddressMissing`                  |
+| `receive-and-faucet`        | two new passkey wallets, the live section reached through Settings, P2MR receive addresses, A's faucet request `paid` and A's balance                                                                                                      |
+| `tampered-signature`        | A's submit is intercepted in the browser and one signature byte flipped ([`lib/tamper.mjs`](lib/tamper.mjs)); wallet-api checks the witness and answers `400 WaystoneWitnessInvalid`, so it never reaches the node                         |
+| `confirmed-payment`         | A pays B: the row is `confirmed`; txid, block hash and height from the UI equal the explorer API's (`/api/tx/:txid`, `/api/block/:hash`, `/txids`); the app's explorer links open the tx and block pages; B's balance shows the coins      |
+| `replay-submit`             | the submit of the confirmed payment sent again: `409 WaystonePrepareUsed`                                                                                                                                                                  |
+| `double-spend-lock`         | while A's prepared payment's submit is held, a prepare that needs every coin of the account: `409 WaystoneUtxoLocked`; then the held payment confirms                                                                                      |
+| `node-outage`               | `sync stop`, a payment is submitted (`queued`), `node stop`, `sync start`: the section shows the node as unavailable and the payment stays `queued` for 20 s; `node start`: it confirms                                                    |
+| `vanilla-node-503`          | `vanilla on` (the same binary with `-waystoneexperimental=0` on `127.0.0.1:18543`; wallet-api and the sync service restarted against it): `503 WaystoneNodeUnavailable`, the section shows the node as unavailable; `vanilla off` restores |
+| `switch-off`                | `switch off` sets the switch in the built `loc.js` of the harness copy and restarts: `403 WalletFeatureDisabled` on the live routes, no settings entry, no live section; `switch on` restores                                              |
+| `faucet-limit`              | further faucet calls of A end with `429 WaystoneFaucetLimited` and its `retryAfter`                                                                                                                                                        |
 
 Evidence goes to `WAYSTONE_EVIDENCE_DIR` (default `~/waystone-live-evidence`): `live.json` (rewritten after every
 case: txids, block hashes, heights, statuses, codes, reasons, commits), screenshots of each step, the Playwright report,
 the service logs, the site's logs and the tail of the node's `debug.log` (`site-logs/`); `test` prints a summary and exits non-zero unless every case
-passed. `WAYSTONE_LIVE_KEY_TYPE` (default `secp521r1`) and `WAYSTONE_LIVE_AMOUNT_SATS` (default `100000`) choose the
-payment.
+passed. `WAYSTONE_LIVE_AMOUNT_SATS` (default `100000`) chooses the payment.
 
 ## Contract
 
 The spec relies only on the names in [`lib/contract.mjs`](lib/contract.mjs), taken from the code of the branch: the five
-live routes (`submit` answers `paymentId` and `txid`), the ports, wallet-api's fee of 1000 sats, the answers of the
-negative cases (status and `code`) and the `data-testid`s of the live section of `passkey-waystone-live.tsx`:
-`waystone-live` (the section), radios `name="waystone-live-key-type"` with the key type as `value`,
+live routes (`submit` answers `paymentId` and `txid`), the ports, wallet-api's highest fee of 12 685 sats (one input 1670), the answers of the
+negative cases (status and `code`) and the `data-testid`s of the app's former live section:
+`waystone-live` (the section),
 `waystone-live-address`, `waystone-live-balance` ("… sats"), `waystone-live-faucet`, the rows
 `waystone-live-faucet-request` and `waystone-live-payment` (`data-id` the id, `data-status`; inside `-status` with
 "Confirmed in block <height>", `-txid`, `-block-hash`, `-reason`, `-tx-link`, `-block-link`),
@@ -142,4 +157,7 @@ bash packages/waystone/harness/live/test/run.sh
 exclusion. c8 measures every Node process of the run, so the CLI entry points count through the processes the tests
 start (the static server ends normally on SIGTERM for that). `run-live.sh` is checked by
 `shellcheck` and by `test/run-live.test.mjs` (opt-in, usage, ports against the contract, node flags against
-`../site/run-site.sh`); its service commands run only in the harness itself, and the spec only against the running stack.
+the site's `run-site.sh`, for which `run.sh` fetches waystone.info as `up` does); its service commands run only in the harness itself, and the spec only against the running stack.
+`test/run.sh` fetches the pinned waystone.info checkout and installs its dependencies, so it is the one test runner of
+this package that needs the network for its subject (`npx` may load the pinned c8 for any harness runner), while the
+package's comparison tests (`src/__tests__/waystone-info.test.ts`) are offline.

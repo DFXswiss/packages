@@ -1,4 +1,4 @@
-// waystone.info SNAPSHOT: captures blocks and transactions from the local explorer's API (../explorer, loopback only)
+// waystone.info SNAPSHOT: captures blocks and transactions from the local explorer's API (harness/explorer of waystoneinfo/waystone.info, loopback only)
 // into data.json and renders index.html, one self-contained page with the same data inlined (README.md).
 //
 //   node capture.mjs [--base http://127.0.0.1:4080] [--out <dir>] [--evidence <live.json>] [--max-blocks <n>]
@@ -10,8 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const DEFAULT_BASE = 'http://127.0.0.1:4080';
 export const LABEL = 'SNAPSHOT · EXPERIMENTAL · regtest';
 export const NOTE =
-  'A frozen copy of an isolated, ephemeral regtest chain that enforced EXPERIMENTAL Waystone demo rules (patched node, ' +
-  'not Bitcoin consensus, not interoperable). Synthetic keys and coins only; nothing here is live.';
+  'A frozen copy of an isolated, ephemeral regtest chain whose patched node enforced the published Waystone BIP drafts ' +
+  '(not active on Bitcoin). Synthetic keys, coins without value; nothing here is live.';
 const PAGE = 25; // transactions per page of /api/block/:hash/txs/:start
 const HEX64 = /^[0-9a-f]{64}$/;
 const HERE = dirname(fileURLToPath(import.meta.url));

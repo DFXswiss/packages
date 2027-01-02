@@ -5,9 +5,11 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type JSX,
 } from 'react';
+import { retryLoad } from '../load-retry';
 import {
   ApiKey,
   ApiKeyInfo,
@@ -96,12 +98,23 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
   const refCode = user?.activeAddress?.refCode;
   const refLink = refCode && `${process.env.REACT_APP_REF_URL ?? 'https://dfx.swiss/app?code='}${refCode}`;
 
+  // The cancel of the load of the user that is under way, if any: one load at a time.
+  const cancelUserLoad = useRef<(() => void) | undefined>(undefined);
+
   const reloadUser = useCallback(async (): Promise<void> => {
+    // An attempt that fails with a network error or a 5xx (a restart of the API) is repeated a bounded number of
+    // times; the error that ends the load is logged, and the loading state ends in every case. A user asked for under
+    // another session is never written: the current session gets its own attempt.
+    cancelUserLoad.current?.();
     setIsUserLoading(true);
-    getUser()
-      .then(setUser)
-      .finally(() => setIsUserLoading(false));
-  }, [getUser]);
+    cancelUserLoad.current = retryLoad(getUser, {
+      onData: setUser,
+      // eslint-disable-next-line no-console
+      onError: console.error,
+      onEnd: () => setIsUserLoading(false),
+      session: getAuthToken,
+    });
+  }, [getUser, getAuthToken]);
 
   useEffect(() => {
     if (isLoggedIn) {
@@ -109,6 +122,8 @@ export function UserContextProvider(props: PropsWithChildren): JSX.Element {
     } else {
       setUser(undefined);
     }
+    // The unmount and the end of the session end the load that is under way.
+    return () => cancelUserLoad.current?.();
   }, [isLoggedIn, reloadUser]);
 
   const updateUser = useCallback(

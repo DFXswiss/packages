@@ -11,6 +11,9 @@ import {
 import { CreateBankAccount, UpdateBankAccount, useBankAccount } from '../hooks/bank-account.hook';
 import { BankAccount } from '../definitions/bank-account';
 import { useApiSession } from '../hooks/api-session.hook';
+import { ApiError } from '../definitions/error';
+import { retryLoad } from '../load-retry';
+import { useAuthContext } from './auth.context';
 
 interface BankAccountInterface {
   bankAccounts?: BankAccount[];
@@ -28,6 +31,7 @@ export function useBankAccountContext(): BankAccountInterface {
 
 export function BankAccountContextProvider(props: PropsWithChildren): JSX.Element {
   const { isLoggedIn } = useApiSession();
+  const { getAuthToken } = useAuthContext();
   const { getAccounts, createAccount, updateAccount } = useBankAccount();
 
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>();
@@ -55,17 +59,22 @@ export function BankAccountContextProvider(props: PropsWithChildren): JSX.Elemen
   }, []);
 
   useEffect(() => {
-    if (isLoggedIn) {
-      setIsLoading(true);
-      getAccounts()
-        .then((accounts) => setBankAccounts(accounts.filter((a) => a.active)))
-        .catch((e) => {
-          setError(e.message);
-          setBankAccounts(undefined);
-        })
-        .finally(() => setIsLoading(false));
-    }
-  }, [isLoggedIn, getAccounts]);
+    if (!isLoggedIn) return;
+
+    // An attempt that fails with a network error or a 5xx (a restart of the API) is repeated a bounded number of
+    // times; the error that ends the load is the context's error. The unmount and the end of the session end the load,
+    // and accounts asked for under another session are never written.
+    setIsLoading(true);
+    return retryLoad(getAccounts, {
+      onData: (accounts) => setBankAccounts(accounts.filter((a) => a.active)),
+      onError: (e) => {
+        setError((e as ApiError).message);
+        setBankAccounts(undefined);
+      },
+      onEnd: () => setIsLoading(false),
+      session: getAuthToken,
+    });
+  }, [isLoggedIn, getAccounts, getAuthToken]);
 
   const addNewAccount = useCallback(
     async (newAccount: CreateBankAccount): Promise<BankAccount> => {

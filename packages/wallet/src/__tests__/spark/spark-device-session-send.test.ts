@@ -99,6 +99,7 @@ function sendRow(status: string, change: Partial<Row> = {}, packageChange: Recor
     publishedAt: null,
     expiresAt: ready ? new Date(Date.now() + 60_000).toISOString() : null,
     updatedAt: new Date(NOW).toISOString(),
+    dfxSwap: null,
     ...change,
   });
 }
@@ -542,7 +543,8 @@ describe('SparkDeviceSession.send: confirmation and signature', () => {
     const context = await start();
     context.api.sparkCreateSend.mockResolvedValue(invoiceRow());
     context.api.sparkSignSend.mockResolvedValue(invoiceRow('published'));
-    const { shown, outcome } = send(context, { destination: BOLT11_250K, maxTotalSats: 250_012 });
+    const request = { destination: BOLT11_250K, maxTotalSats: 250_012, clientRequestId: REQUEST_ID };
+    const { shown, outcome } = send(context, request);
 
     expect((await outcome).result?.outcome).toBe('published');
     expect(shown[0]).toMatchObject({
@@ -731,8 +733,12 @@ describe('SparkDeviceSession.send: amount in fiat', () => {
     ['a package amount of zero', fiatRow({ amountSats: 0, amountSat: 0 }, { amountSat: 0 }), 'rate'],
   ])('signs nothing and does not ask the user for a quote with %s', async (_label, row, mismatch) => {
     const context = await start();
-    context.api.sparkCreateSend.mockResolvedValue(row);
+    // The create names what was posted; the send is read with the other quote once it is prepared.
+    const created = sendRow('requested', { amountSats: FIAT_SATS, amountFiat: FIAT, rate: RATE });
+    context.api.sparkCreateSend.mockResolvedValue(created);
+    context.api.sparkSend.mockResolvedValue(row);
     const { confirm, outcome } = send(context, request);
+    await tick();
 
     const { error } = await outcome;
     expect(error).toBeInstanceOf(SparkSendMismatchError);
@@ -1054,7 +1060,8 @@ describe('SparkDeviceSession.send: following the payment', () => {
     await tick(4);
 
     expect((await outcome).result).toMatchObject({ outcome: 'pending', final: false, mayPayAgain: false });
-    expect(api.sparkSend).toHaveBeenCalledTimes(3);
+    // At once, once more at once because the first read showed a new status, then one read per second.
+    expect(api.sparkSend).toHaveBeenCalledTimes(4);
 
     api.sparkSend.mockResolvedValue(sendRow('published'));
     const later = session.followSend('s-1');

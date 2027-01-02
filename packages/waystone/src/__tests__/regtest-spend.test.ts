@@ -7,6 +7,7 @@ import {
   checkP2mrInput,
   hexToBytes,
   isWaystoneError,
+  loadShrincs,
   serializeRawTx,
   waystoneRegtestSpend,
   WaystoneError,
@@ -15,7 +16,7 @@ import { equalBytes } from '../bytes';
 import kat from './fixtures/waystone-regtest-kat.json';
 
 describe('synthetic regtest spend', () => {
-  it('is the known-answer vector of the BIP-340 and BIP-360 reference implementations', () => {
+  it('is the known-answer vector', async () => {
     const spend = waystoneRegtestSpend(hexToBytes(kat.publicKey));
     expect(bytesToHex(spend.tree.merkleRoot)).toBe(kat.merkleRoot);
     expect(spend.address).toBe(kat.address);
@@ -31,7 +32,7 @@ describe('synthetic regtest spend', () => {
     const leaf = spend.tree.leaves[0];
     const witness = [hexToBytes(kat.signatureAuxZero), leaf.script, leaf.controlBlock];
     const signed = { ...spend.tx, inputs: [{ ...spend.tx.inputs[0], witness }] };
-    expect(checkP2mrInput(signed, 0, spend.prevouts)).toMatchObject({ valid: true });
+    expect(checkP2mrInput(signed, 0, spend.prevouts, await loadShrincs())).toMatchObject({ valid: true });
   });
 });
 

@@ -4,6 +4,7 @@ import { Blockchain } from '../definitions/blockchain';
 import { useAsset } from '../hooks/asset.hook';
 import { Utils } from '../utils';
 import { useApiSession } from '../hooks/api-session.hook';
+import { retryLoad } from '../load-retry';
 
 interface AssetInterface {
   assets: Map<Blockchain, Asset[]>;
@@ -32,9 +33,16 @@ export function AssetContextProvider(props: AssetContextProviderProps): JSX.Elem
 
   useEffect(() => {
     setAssetsLoading(true);
-    getApiAssets(undefined, props.includePrivateAssets ?? false)
-      .then(updateAssets)
-      .finally(() => setAssetsLoading(false));
+    // An attempt that fails with a network error or a 5xx (a restart of the API) is repeated a bounded number of
+    // times. A list that failed for good keeps the list loaded before and is logged, as the fiat and language contexts
+    // do, instead of an unhandled rejection that every page of an app would report as an uncaught error. The unmount
+    // and a new session end the load; the loading state ends with it in every case.
+    return retryLoad(() => getApiAssets(undefined, props.includePrivateAssets ?? false), {
+      onData: updateAssets,
+      // eslint-disable-next-line no-console
+      onError: console.error,
+      onEnd: () => setAssetsLoading(false),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn]);
 

@@ -1,4 +1,4 @@
-import { ApiError, ApiException, retryAfterSeconds } from '../definitions/error';
+import { ApiError, ApiException, retryAfterSeconds, statusConflict } from '../definitions/error';
 import { Utils } from '../utils';
 
 export enum ResponseType {
@@ -23,6 +23,8 @@ export interface RequestConfig {
   headers?: Record<string, string>;
   redirect?: RequestRedirect;
   specialHandling?: SpecialHandling;
+  /** Ends the request when it is aborted; the call then rejects like a lost answer (`ApiException` with status 0). */
+  signal?: AbortSignal;
 }
 
 export interface DfxHttpClientConfig {
@@ -76,16 +78,32 @@ export class DfxHttpClient {
     const responseType = config.responseType ?? ResponseType.JSON;
     const token = config.token === false ? undefined : (config.token ?? this.authToken);
 
+    const networkError = (error: unknown) =>
+      new ApiException(0, `Network error: ${error instanceof Error ? error.message : String(error)}`);
+    // An abort while the body is read ends the call like one before the headers arrived.
+    const throwIfAborted = (error: unknown): void => {
+      if (config.signal?.aborted) throw networkError(error);
+    };
+    const rethrow = (error: unknown): never => {
+      throwIfAborted(error);
+      throw error;
+    };
+    // The same for a body that is read to its end although the request was aborted (a buffered response).
+    const unlessAborted = <B>(body: B): B => {
+      throwIfAborted('aborted');
+      return body;
+    };
+
     let response: Response;
     try {
-      response = await this.fetchFn(
-        config.url,
-        this.buildInit(config.method, token, config.data, config.noJson, config.headers, config.redirect),
-      );
+      response = await this.fetchFn(config.url, {
+        ...this.buildInit(config.method, token, config.data, config.noJson, config.headers, config.redirect),
+        ...(config.signal ? { signal: config.signal } : {}),
+      });
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new ApiException(0, `Network error: ${message}`);
+      throw networkError(error);
     }
+    throwIfAborted('aborted');
 
     if (config.specialHandling && response.status === config.specialHandling.statusCode) {
       config.specialHandling.action();
@@ -94,20 +112,23 @@ export class DfxHttpClient {
     if (response.ok) {
       switch (responseType) {
         case ResponseType.JSON:
-          return response.json().catch(() => undefined) as Promise<T>;
+          return response.json().then(unlessAborted, throwIfAborted) as Promise<T>;
         case ResponseType.TEXT:
-          return response.text() as Promise<T>;
+          return response.text().then(unlessAborted, rethrow) as Promise<T>;
         case ResponseType.BLOB:
-          return response.blob().then((blob) => ({
-            data: blob,
-            headers: Object.fromEntries(response.headers.entries()),
-          })) as Promise<T>;
+          return response.blob().then(
+            (blob) => ({
+              data: unlessAborted(blob),
+              headers: Object.fromEntries(response.headers.entries()),
+            }),
+            rethrow,
+          ) as Promise<T>;
         default:
           throw new Error('Unknown response type');
       }
     }
 
-    const body: Partial<ApiError> | null = await response.json().catch(() => null);
+    const body: Partial<ApiError> | undefined = await response.json().then(unlessAborted, throwIfAborted);
     throw new ApiException(
       body?.statusCode ?? response.status,
       body?.message ?? response.statusText ?? 'Unknown error',
@@ -124,6 +145,12 @@ export class DfxHttpClient {
       // wallet-api's refusals to wait: whole seconds until the request may be sent again.
       retryAfterSeconds(body?.retryAfter),
       typeof body?.sendId === 'string' ? body.sendId : undefined,
+      typeof body?.openCryptoPayId === 'string' ? body.openCryptoPayId : undefined,
+      // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared payment
+      // (`PrepareExpired`).
+      typeof body?.reason === 'string' ? body.reason : undefined,
+      response.status,
+      statusConflict(body?.statusCode, response.status),
     );
   }
 

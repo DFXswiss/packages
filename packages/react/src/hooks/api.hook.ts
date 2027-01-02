@@ -1,4 +1,4 @@
-import { Utils, retryAfterSeconds } from '@dfx.swiss/core';
+import { Utils, retryAfterSeconds, statusConflict } from '@dfx.swiss/core';
 import jwtDecode from 'jwt-decode';
 import { useCallback, useMemo } from 'react';
 import { useAuthContext } from '../contexts/auth.context';
@@ -131,6 +131,12 @@ export function useApi(): ApiInterface {
                 // wallet-api's refusals to wait: whole seconds until the request may be sent again.
                 retryAfterSeconds(body?.retryAfter),
                 typeof body?.sendId === 'string' ? body.sendId : undefined,
+                typeof body?.openCryptoPayId === 'string' ? body.openCryptoPayId : undefined,
+                // Why wallet-api cannot pay a destination (`DestinationUnsupported`) or can no longer send a prepared
+                // payment (`PrepareExpired`).
+                typeof body?.reason === 'string' ? body.reason : undefined,
+                response.status,
+                statusConflict(body?.statusCode, response.status),
               );
             });
         });

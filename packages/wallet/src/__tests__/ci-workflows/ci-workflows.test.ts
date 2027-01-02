@@ -1,6 +1,6 @@
 // The CI workflow table docs/ci-workflows.md matches the workflow files of the repository one to one (./check.ts names
-// every rule and the live settings, ./measurements.ts the samples, their provenance and counts). The first tests check
-// the real repository; the others prove each rule with a table or a workflow that breaks it.
+// every rule and the live settings, ./measurements.ts the record of the times and the table it gives). The first tests
+// check the real repository; the others prove each rule with a table or a workflow that breaks it.
 import { readdirSync, readFileSync } from 'fs';
 import { load } from 'js-yaml';
 import { join } from 'path';
@@ -8,34 +8,28 @@ import {
   BRANCHES,
   DEFAULT_BRANCH,
   DISABLED,
-  DYNAMIC,
   NOT_STARTING,
   Doc,
   Entry,
   EXISTING_BRANCHES,
   Files,
-  HEADER,
   NONE,
   RETIRED,
-  Sample,
   WORKFLOWS,
   checkEntry,
   checkRetired,
-  checkSamples,
   checkTable,
   conditionHolds,
   digestOf,
   dispatchedBranches,
   dispatchesOf,
   expectedLabels,
-  formatMean,
   isManualOnly,
   matchesBranch,
   parseCell,
-  parseTable,
-  runtimeCell,
+  runsIn,
 } from './check';
-import { MEASUREMENTS } from './measurements';
+import { Cell, Row, Run, TimesRecord, render } from './measurements';
 
 const ROOT = join(__dirname, '..', '..', '..', '..', '..');
 const DIR = join(ROOT, '.github', 'workflows');
@@ -52,18 +46,53 @@ const has = (errors: string[], part: string) =>
   expect(errors.some((e) => e.includes(part)) ? part : JSON.stringify(errors)).toBe(part);
 
 describe('the real repository', () => {
-  it('docs/ci-workflows.md matches every workflow file', () => {
+  const record = JSON.parse(readFileSync(join(ROOT, 'docs', 'ci-workflow-runs.json'), 'utf8')) as TimesRecord;
+
+  it('docs/ci-workflows.md is the table of its record and matches every workflow file', () => {
     const md = readFileSync(join(ROOT, 'docs', 'ci-workflows.md'), 'utf8');
     const files = repoFiles();
     expect(Object.keys(files).length).toBeGreaterThan(0);
-    expect(checkTable(md, files, MEASUREMENTS)).toEqual([]);
+    expect(checkTable(md, files, record)).toEqual([]);
     for (const file of DISABLED) expect(Object.keys(files)).toContain(file);
-    for (const file of Object.keys(DYNAMIC)) expect(Object.keys(MEASUREMENTS)).toContain(file);
     for (const [file, { digest }] of Object.entries(WORKFLOWS))
       expect([file, digest]).toEqual([file, expect.stringMatching(/^[0-9a-f]{16}$/)]);
     expect([...BRANCHES]).toEqual(['main', 'staging', 'develop']);
     expect(DEFAULT_BRANCH).toBe('develop');
     expect(EXISTING_BRANCHES.has('staging')).toBe(true);
+  });
+
+  it('only the job that publishes the packages is a deployment, and only release checks are release rows', () => {
+    const deploying = record.rows.filter((row) => row.deploy_jobs || Object.values(row.cells).some((c) => c.deploy));
+    expect(deploying.map((row) => [row.files, row.deploy_jobs])).toEqual([[['publish.yaml'], ['publish']]]);
+    const release = record.rows.filter((row) => row.release).flatMap((row) => row.files);
+    expect(release).toEqual(['release-source.yml', 'release-gate.yml']);
+  });
+
+  it('the publish cell shows the time of its checks and, in brackets, that of its deployment', () => {
+    // ci_workflow_table.py leaves `runs` out where it found no run at all: then nothing shows a deployment without checks
+    const complete = ({ runs, mean, deploy }: Cell = {}) => {
+      if (typeof deploy !== 'object' || deploy === null) return false;
+      return runs !== undefined || mean !== undefined || (deploy.runs?.length === 0 && deploy.mean === undefined);
+    };
+    const publish = record.rows.find((row) => row.files.includes('publish.yaml'));
+    expect(Object.keys(publish?.cells ?? {})).toEqual(['develop']);
+    expect(complete(publish?.cells.develop)).toBe(true);
+    const run: Run = [1, 'push', '2027-01-02T10:00:00Z', '2027-01-02T10:02:00Z'];
+    const right: Cell[] = [
+      { runs: [], deploy: { mean: '1.9' } },
+      { runs: [run], deploy: { runs: [run] } },
+      { mean: '0.2', deploy: { mean: '1.9' } },
+      { deploy: { runs: [] } },
+    ];
+    for (const cell of right) expect([cell, complete(cell)]).toEqual([cell, true]);
+    const noChecks: Cell[] = [
+      { deploy: { mean: '1.9' } },
+      { deploy: { runs: [], mean: '1.9' } },
+      { deploy: { runs: [run] } },
+      { deploy: {} },
+    ];
+    const noDeployment = [{}, { runs: [] }, { mean: '0.2' }, { runs: [], deploy: null }] as Cell[];
+    for (const cell of [...noChecks, ...noDeployment]) expect([cell, complete(cell)]).toEqual([cell, false]);
   });
 
   it('manual-only and disabled workflows start nothing automatically', () => {
@@ -74,26 +103,6 @@ describe('the real repository', () => {
     }
   });
 
-  it('the measurements are the recorded samples: at most 20 per file, the newest first, counts as listed', () => {
-    const counts = Object.fromEntries(Object.entries(MEASUREMENTS).map(([f, s]) => [f, s.length]));
-    expect(counts).toEqual({
-      'auto-release-pr.yaml': 20,
-      'develop-head-ci.yml': 16,
-      'pr.yaml': 20,
-      'publish.yaml': 20,
-      'release-gate.yml': 0,
-      'release-source.yml': 0,
-      'storybook.yml': 0,
-    });
-    for (const [file, samples] of Object.entries(MEASUREMENTS)) {
-      expect(checkSamples(file, samples)).toEqual([]);
-      const ids = samples.map(([id]) => id);
-      expect(ids).toEqual([...ids].sort((a, b) => b - a));
-    }
-    expect(runtimeCell(MEASUREMENTS['pr.yaml'])).toBe('03:02');
-    expect(runtimeCell(MEASUREMENTS['storybook.yml'])).toBe(NONE);
-  });
-
   it('the retired A38 guard workflows are gone and no workflow_run waits for them', () => {
     const files = repoFiles();
     expect(RETIRED).toEqual({
@@ -101,7 +110,7 @@ describe('the real repository', () => {
       names: ['dfx pr guard', 'a38 pr event'],
     });
     for (const file of RETIRED.files) {
-      expect([file, file in files, file in WORKFLOWS, file in MEASUREMENTS]).toEqual([file, false, false, false]);
+      expect([file, file in files, file in WORKFLOWS]).toEqual([file, false, false]);
     }
     for (const [file, doc] of Object.entries(files)) {
       const listed: unknown[] = doc?.on?.workflow_run?.workflows ?? [];
@@ -120,8 +129,8 @@ describe('the real repository', () => {
 });
 
 // A small repository: a build workflow with pushes, pull requests and a dispatch, a gate on default-branch events,
-// a scheduled dispatcher, a manual one, a disabled deploy (storybook.yml is in DISABLED), a workflow whose jobs only
-// skip, and a GitHub-managed workflow.
+// a scheduled dispatcher, a manual one, a disabled deploy (storybook.yml is in DISABLED) and a workflow whose jobs only
+// skip.
 const FILES: Files = {
   'build.yml': {
     on: {
@@ -152,93 +161,242 @@ const CELLS = {
   'storybook.yml': NO,
   'skip.yml': NO,
 };
-const MEAS: Record<string, Sample[]> = {
-  'build.yml': [
-    [3, 'push', 59],
-    [2, 'pull_request', 60],
-  ],
-  'gate.yml': [[4, 'workflow_run', 2]],
-  'cron.yml': [[5, 'schedule', 0.4]],
-  'hand.yaml': [],
-  'storybook.yml': [[6, 'push', 3600]],
-  'skip.yml': [],
-  'dynamic/q': [[7, 'pull_request', 1]],
-};
 const OPTS = {
   liveSettings: ['storybook.yml'],
-  dynamic: { 'dynamic/q': { name: 'Q (GitHub-managed)', main: NONE, staging: NONE, develop: 'PR' } },
   workflows: Object.fromEntries(Object.entries(CELLS).map(([f, c]) => [f, { ...c, digest: digestOf(FILES[f]) }])),
 };
-const ROW: Record<string, string> = {
-  build: '| [Build](../.github/workflows/build.yml) | PR | — | push + PR + dispatch | 01:00 |',
-  gate: '| [Gate](../.github/workflows/gate.yml) | PR | PR | PR + CI run | 00:02 |',
-  cron: '| [Cron](../.github/workflows/cron.yml) | — | — | schedule | 00:00 |',
-  hand: '| [Hand](../.github/workflows/hand.yaml) | — | — | — | — |',
-  story: '| [Storybook](../.github/workflows/storybook.yml) | — | — | — | 60:00 |',
-  skip: '| [Skip](../.github/workflows/skip.yml) | — | — | — | — |',
-  dyn: '| Q (GitHub-managed) | — | — | PR | 00:01 |',
+// Build has recorded runs on develop (two and three minutes), the gate a check and a deployment.
+const RECORD: TimesRecord = {
+  release: { develop: 'staging', staging: 'main' },
+  reading: { read_at: '2027-01-02', basis: 'a reading' },
+  rows: [
+    {
+      name: 'Build',
+      files: ['build.yml'],
+      cells: {
+        PR: { mean: '1.0' },
+        develop: {
+          runs: [
+            [2, 'push', '2027-01-02T11:00:00Z', '2027-01-02T11:03:00Z'],
+            [1, 'push', '2027-01-02T10:00:00Z', '2027-01-02T10:02:00Z'],
+          ],
+        },
+        main: { runs: [] },
+      },
+    },
+    {
+      name: 'Gate',
+      files: ['gate.yml'],
+      note: 'with a deployment',
+      deploy_jobs: ['a'],
+      cells: {
+        PR: { deploy: { mean: '5.8' } },
+        develop: { mean: '0.5', deploy: { mean: '1.9' } },
+        staging: { mean: '0.2' },
+        main: { runs: [], deploy: { runs: [] } },
+      },
+    },
+    { name: 'Cron', files: ['cron.yml'], cells: { develop: { mean: '0.1' } } },
+  ],
+  others: ['hand.yaml', 'storybook.yml', 'skip.yml'],
 };
-const md = (rows = Object.values(ROW)) =>
-  [`| ${HEADER.join(' | ')} |`, '| --- | --- | --- | --- | --- |', ...rows, ''].join('\n');
-const others = (name: string) =>
-  Object.entries(ROW)
-    .filter(([k]) => k !== name)
-    .map(([, r]) => r);
-const replaced = (name: string, from: string, to: string) => md([ROW[name].replace(from, to), ...others(name)]);
-const check = (text: string, files: Files = FILES, meas = MEAS, opts: any = OPTS) =>
-  checkTable(text, files, meas, opts);
-const entry = (file: string, cells: Partial<Entry>, files: Files = FILES) =>
-  checkEntry(file, files, { ...NO, ...cells, digest: digestOf(files[file]) } as Entry);
+const MD = `| Workflow | PR | develop | staging | main |
+| --- | --- | --- | --- | --- |
+| [Build](../.github/workflows/build.yml) | 1.0 min | 2.5 min | – | not measured |
+| [Gate](../.github/workflows/gate.yml) (with a deployment) | (5.8 min) | 0.5 min (1.9 min) | 0.2 min | not measured (not measured) |
+| [Cron](../.github/workflows/cron.yml) | – | 0.1 min | – | – |
+| Total | 1.0 min | 3.1 min | 0.2 min | not measured |
+
+Starts nothing by itself: \`hand.yaml\`, \`storybook.yml\`, \`skip.yml\`.
+`;
+// The errors of a record with the table it gives.
+const check = (record: TimesRecord = RECORD, files: Files = FILES, opts: any = OPTS) =>
+  checkTable(render(record), files, record, opts);
+// The record with one row changed.
+const row = (name: string, change: Partial<Row>): TimesRecord => ({
+  ...RECORD,
+  rows: RECORD.rows.map((r) => (r.name === name ? { ...r, ...change } : r)),
+});
+const cells = (name: string) => RECORD.rows.find((r) => r.name === name)?.cells;
+const entry = (file: string, labels: Partial<Entry>, files: Files = FILES) =>
+  checkEntry(file, files, { ...NO, ...labels, digest: digestOf(files[file]) } as Entry);
+
+describe('render', () => {
+  it('writes means, deployments in brackets, totals without them and the files that start nothing', () => {
+    expect(render(RECORD)).toBe(MD);
+  });
+
+  it('marks a total that lacks a time, leaves one without a run empty and needs no line without other files', () => {
+    const text = render({
+      ...RECORD,
+      rows: row('Build', { cells: { PR: { runs: [] }, develop: {} } }).rows,
+      others: [],
+    });
+    expect(text.split('\n').slice(-2)).toEqual(['| Total | not measured | ≥ 0.6 min | 0.2 min | not measured |', '']);
+    const one = { ...RECORD, rows: [RECORD.rows[2]] };
+    expect(render(one)).toContain('| Total | – | 0.1 min | – | – |');
+    const deployed = { name: 'D', files: ['a.yml', 'b.yml'], cells: { develop: { deploy: { mean: '9.0' } } } };
+    expect(render({ ...RECORD, rows: [deployed] })).toContain('| Total | – | – | – | – |');
+    expect(render({ ...RECORD, rows: [deployed] })).toContain(
+      '| [D](../.github/workflows/a.yml), [b.yml](../.github/workflows/b.yml) | – | (9.0 min) |',
+    );
+  });
+});
 
 describe('checkTable', () => {
-  it('passes a correct table, also without the closing pipe', () => {
-    expect(check(md())).toEqual([]);
-    expect(check(replaced('dyn', '00:01 |', '00:01'))).toEqual([]);
+  it('passes a correct table', () => {
+    expect(checkTable(MD, FILES, RECORD, OPTS)).toEqual([]);
   });
 
-  it('fails on a workflow file in no row', () => {
-    has(check(md(others('build'))), 'missing row for build.yml');
-    has(check(md(others('dyn'))), 'missing row for dynamic/q');
+  it('fails on any text the record does not give', () => {
+    for (const [from, to] of [
+      ['1.0 min', '0.9 min'],
+      ['(5.8 min)', '5.8 min'],
+      ['3.1 min', '5.0 min'],
+      ['| staging | main |', '| main | staging |'],
+      ['| Total', '\n| Total'],
+      ['Starts nothing', 'Some prose. Starts nothing'],
+    ]) {
+      expect(MD).toContain(from);
+      has(checkTable(MD.replace(from, to), FILES, RECORD, OPTS), 'docs/ci-workflows.md is not the table');
+    }
   });
 
-  it('fails on a link to no workflow file, or a row that links nothing and is no GitHub-managed workflow', () => {
-    has(check(md([...Object.values(ROW), ROW.build.replace(/build\.yml/g, 'gone.yml')])), 'gone.yml is no file');
-    has(check(replaced('build', '../.github/workflows/build.yml', 'build.yml')), 'link build.yml is not');
-    has(check(replaced('build', '.github/workflows/build.yml', '.github/workflows/build.json')), 'is not');
-    has(check(replaced('dyn', 'Q (GitHub-managed)', 'Old')), '"Old" links no workflow file');
+  it('fails on a workflow file named nowhere, twice, or that does not exist', () => {
+    has(check({ ...RECORD, others: ['hand.yaml', 'storybook.yml'] }), 'nothing names skip.yml');
+    has(check({ ...RECORD, others: [...RECORD.others, 'cron.yml'] }), 'cron.yml is named twice');
+    has(check({ ...RECORD, others: [...RECORD.others, 'gone.yml'] }), 'gone.yml is no file');
   });
 
-  it('fails on a duplicate row', () => {
-    has(check(md([...Object.values(ROW), ROW.build])), 'build.yml is in two rows');
-    has(check(md([...Object.values(ROW), ROW.dyn])), 'dynamic/q is in two rows');
+  it('fails on a workflow that starts by itself among the others', () => {
+    const rows = RECORD.rows.filter((r) => r.name !== 'Cron');
+    has(check({ ...RECORD, rows, others: [...RECORD.others, 'cron.yml'] }), 'cron.yml starts by itself');
   });
 
-  it('fails on a swapped, missing, extra or stale branch cell', () => {
-    const swapped = '| [Build](../.github/workflows/build.yml) | push + PR + dispatch | — | PR | 01:00 |';
-    const errors = check(md([swapped, ...others('build')]));
-    has(errors, 'main of build.yml must be: PR');
-    has(errors, 'develop of build.yml must be: push + PR + dispatch');
-    has(check(replaced('build', '| PR | — |', '| PR | push |')), 'staging of build.yml must be: —');
-    has(check(replaced('build', '| push + PR + dispatch |', '| push + PR |')), 'develop of build.yml must be');
-    has(
-      check(replaced('build', '| push + PR + dispatch |', '| push + PR + dispatch + schedule |')),
-      'develop of build',
-    );
-    has(check(replaced('dyn', '| PR |', '| — |')), 'develop of dynamic/q must be: PR');
-    const workflows = { ...OPTS.workflows, 'skip.yml': { ...OPTS.workflows['skip.yml'], main: 'push' } };
-    has(check(md(), FILES, MEAS, { ...OPTS, workflows }), 'main of skip.yml must be: push');
+  it('fails on a missing, extra or unknown column, and on a row without a cell', () => {
+    has(check(row('Cron', { cells: {} })), 'Cron: a row without a cell');
+    has(check(row('Cron', { cells: {} })), 'Cron, develop: cron.yml starts there and has no cell');
+    const extra = { ...cells('Cron'), main: { mean: '1.0' } };
+    has(check(row('Cron', { cells: extra })), 'Cron, main: cron.yml does not start there');
+    const unknown = { ...cells('Cron'), feature: {} };
+    has(check(row('Cron', { cells: unknown })), 'Cron: feature is no column');
+    // a release row has no cell but those of the branches a release pull request goes into
+    has(check(row('Build', { release: true })), 'Build, develop: build.yml does not start there');
+  });
+
+  it('fails on a deployment without its job, and on a job its workflow does not have', () => {
+    has(check(row('Gate', { deploy_jobs: undefined })), 'Gate, PR: brackets without a deployment job');
+    has(check(row('Gate', { deploy_jobs: ['gone'] })), 'Gate: no job gone');
+  });
+
+  it('accepts a deployment without a run, as it is measured, and fails on one that is no record', () => {
+    const deployed = (deploy: unknown) => ({ ...cells('Gate'), develop: { deploy } }) as Row['cells'];
+    expect(check(row('Gate', { cells: deployed({ runs: [] }) }))).toEqual([]);
+    for (const deploy of [null, undefined, '1.9', []])
+      has(check(row('Gate', { cells: deployed(deploy) })), 'Gate, develop: a deployment that is no record');
+  });
+
+  it('fails on an invalid mean, a mean beside runs and a mean without its source', () => {
+    for (const mean of ['0.0', '1', '1.25', '-1.0', 'x'])
+      has(check(row('Cron', { cells: { develop: { mean } } })), `Cron, develop: invalid mean ${mean}`);
+    const both = { ...cells('Build'), develop: { ...cells('Build')?.develop, mean: '2.5' } };
+    has(check(row('Build', { cells: both })), 'Build, develop: a mean beside recorded runs');
+    has(check({ ...RECORD, reading: undefined }), 'Gate, develop: a mean without its source');
+  });
+
+  it.each([
+    ['missing', null],
+    ['empty', {}],
+    ['without a real date', { read_at: '2027-02-30', basis: 'a reading' }],
+    ['with a time for a date', { read_at: '2027-01-02T10:00:00Z', basis: 'a reading' }],
+    ['with a date in a list', { read_at: ['2027-01-02'], basis: 'a reading' }],
+    ['with a blank basis', { read_at: '2027-01-02', basis: ' ' }],
+    ['with a basis that is no text', { read_at: '2027-01-02', basis: 1 }],
+  ])('fails on a source of the means that is %s', (_, reading) => {
+    const errors = check({ ...RECORD, reading: reading as TimesRecord['reading'] });
+    has(errors, 'reading needs a real date');
+    has(errors, 'Gate, develop: a mean without its source');
+  });
+
+  it('fails on a row without a file, and on a name or note that breaks the table', () => {
+    const free: Row = { name: 'Free', files: [], cells: { PR: { mean: '1.0' } } };
+    has(check({ ...RECORD, rows: [...RECORD.rows, free] }), 'Free: a row without a workflow file');
+    for (const text of ['a | b', 'a\nb', 'a\rb', 'a] b', 'a [b', ' ']) {
+      has(check(row('Cron', { name: text })), 'a name or note that breaks the table');
+      has(check(row('Cron', { note: text })), 'Cron: a name or note that breaks the table');
+    }
+  });
+
+  // A run that starts at a minute of an hour and ends at another.
+  const ran = (id: number, start = 0, end = start, event = 'push'): Run => {
+    const time = (minute: number) => `2027-01-02T10:${String(minute).padStart(2, '0')}:00Z`;
+    return [id, event, time(start), time(end)];
+  };
+  const develop = (runs: Run[]) => check(row('Build', { cells: { ...cells('Build'), develop: { runs } } }));
+
+  it('accepts 20 recorded runs, the newest first, those of the checks and of the deployment counted once', () => {
+    const runs = Array.from({ length: 20 }, (_, i) => ran(100 - i, 40 - i, 45));
+    expect(develop(runs)).toEqual([]);
+    has(develop([...runs, ran(1)]), 'Build, develop: 21 runs, at most 20');
+    const gate = (checks: Run[], ships: Run[]) => {
+      const waits = (list: Run[]) => list.map(([id, , start, end]): Run => [id, 'workflow_run', start, end]);
+      const both = { runs: waits(checks), deploy: { runs: waits(ships) } };
+      return check(row('Gate', { cells: { ...cells('Gate'), develop: both } }));
+    };
+    // the start of a deployment is that of its job, which need not follow the order of the runs
+    expect(gate(runs, [ran(81, 41, 45), ran(100, 42, 45)])).toEqual([]);
+    expect(gate(runs.slice(0, 10), runs.slice(10))).toEqual([]);
+    has(gate(runs, [ran(1)]), 'Gate, develop: 21 runs, at most 20');
+    has(gate(runs.slice(0, 10), [...runs.slice(10), ran(1)]), 'Gate, develop: 21 runs, at most 20');
+  });
+
+  it.each<[string, Row['name'], keyof Row['cells'], boolean, string[]]>([
+    ['a pull request', 'Build', 'PR', false, ['pull_request', 'workflow_dispatch']],
+    ['a comment', 'Gate', 'PR', false, ['issue_comment']],
+    ['a push', 'Build', 'develop', false, ['push']],
+    ['a schedule', 'Cron', 'develop', false, ['schedule']],
+    ['a run of another workflow', 'Gate', 'develop', false, ['workflow_run']],
+    ['a release pull request', 'Build', 'main', true, ['pull_request', 'workflow_dispatch']],
+  ])('accepts recorded runs of %s: %s, %s', (_, name, column, release, events) => {
+    const cell = { runs: events.map((event, i) => ran(9 - i, 9 - i, 20, event)) };
+    const change = release ? { release, cells: { [column]: cell } } : { cells: { ...cells(name), [column]: cell } };
+    expect(check(row(name, change))).toEqual([]);
+  });
+
+  it('fails on a recorded run that cannot be one', () => {
+    for (const id of [0, -1, 1.5, NaN, '1']) has(develop([ran(id as number)]), `Build, develop: ${id} is no run ID`);
+    has(develop([ran(1, 5), ran(1, 4)]), 'run 1 is recorded twice');
+    has(develop([ran(1, 4), ran(2, 5)]), 'Build, develop: the newest run is not first');
+    has(develop([ran(1, 5, 3)]), 'run 1 ends before it starts');
+    const [, , time] = ran(1);
+    for (const bad of ['', '2027-01-02', '2027-02-30T10:00:00Z', '2027-01-02T25:00:00Z', '2027-01-02T10:00:00+01:00']) {
+      has(develop([[1, 'push', bad, time]]), 'run 1 has an invalid time');
+      has(develop([[1, 'push', time, bad]]), 'run 1 has an invalid time');
+    }
+  });
+
+  it('fails on a recorded run whose event gives no run in the column', () => {
+    // build.yml has no schedule, and its pull requests and runs by hand belong to the column PR
+    for (const event of ['schedule', 'pull_request', 'workflow_dispatch'])
+      has(develop([ran(1, 0, 1, event)]), `run 1 has the event ${event}, which gives no run there`);
+    const pull = { ...cells('Build'), PR: { runs: [ran(1)] } };
+    has(check(row('Build', { cells: pull })), 'Build, PR: run 1 has the event push');
+    const release = { release: true, cells: { main: { runs: [ran(1)] } } };
+    has(check(row('Build', release)), 'Build, main: run 1 has the event push');
+    const gate = { ...cells('Gate'), develop: { deploy: { runs: [ran(1)] } } };
+    has(check(row('Gate', { cells: gate })), 'Gate, develop: run 1 has the event push');
   });
 
   it('fails on a workflow file without a WORKFLOWS entry, or an entry without a file', () => {
     const rest = { ...OPTS.workflows };
     delete rest['hand.yaml'];
-    has(check(md(), FILES, MEAS, { ...OPTS, workflows: rest }), 'WORKFLOWS has no entry for hand.yaml');
+    has(check(RECORD, FILES, { ...OPTS, workflows: rest }), 'WORKFLOWS has no entry for hand.yaml');
     const extra = { ...OPTS.workflows, 'gone.yml': { ...NO, digest: '' } };
-    has(check(md(), FILES, MEAS, { ...OPTS, workflows: extra }), 'WORKFLOWS entry gone.yml has no file');
+    has(check(RECORD, FILES, { ...OPTS, workflows: extra }), 'WORKFLOWS entry gone.yml has no file');
   });
 
   it('fails on changed startup logic: trigger, branch, path, cron, input or job condition', () => {
-    const drift = (doc: Doc) => check(md(), { ...FILES, 'build.yml': doc });
+    const drift = (doc: Doc) => check(RECORD, { ...FILES, 'build.yml': doc });
     const build = FILES['build.yml'];
     has(drift({ ...build, on: { ...build.on, push: { branches: ['main'] } } }), 'build.yml: triggers or job');
     has(drift({ ...build, on: { ...build.on, push: { branches: ['develop'], paths: ['a'] } } }), 'digest');
@@ -246,83 +404,7 @@ describe('checkTable', () => {
     has(drift({ ...build, on: { ...build.on, workflow_dispatch: { inputs: { x: {} } } } }), 'digest');
     has(drift({ ...build, jobs: { ...build.jobs, a: { if: "github.ref == 'refs/heads/main'" } } }), 'digest');
     has(drift({ ...build, jobs: { a: build.jobs.a } }), 'digest');
-    has(check(md(), { ...FILES, 'skip.yml': { ...FILES['skip.yml'], jobs: { a: { if: 'true' } } } }), 'skip.yml');
-  });
-
-  it('fails on a runtime that is not the measured mean, and on — with samples or a time without', () => {
-    has(check(replaced('build', '01:00', '—')), 'build.yml must show 01:00 as measured, not —');
-    has(check(replaced('build', '01:00', '00:59')), 'must show 01:00 as measured');
-    has(check(replaced('build', '01:00', '1:00')), 'must show 01:00 as measured');
-    has(check(replaced('build', '01:00', '01:00 (2)')), 'must show 01:00 as measured');
-    has(check(replaced('hand', '| — | — | — | — |', '| — | — | — | 00:00 |')), 'hand.yaml must show — as measured');
-    const meas = { ...MEAS, 'build.yml': [] as Sample[] };
-    has(check(md(), FILES, meas), 'build.yml must show — as measured, not 01:00');
-  });
-
-  it('fails on a missing, extra or invalid measurement entry', () => {
-    const rest = { ...MEAS };
-    delete rest['build.yml'];
-    has(check(md(), FILES, rest), 'no measurement entry for build.yml');
-    has(
-      check(md(), FILES, { ...MEAS, 'gone.yml': [[1, 'push', 1]] }),
-      'measurement for gone.yml, which is no workflow',
-    );
-    const bad: unknown[] = [
-      [0, 'push', 1],
-      [1, '', 1],
-      [1, 'push', 0],
-      [1.5, 'push', 1],
-      [1, 'push', -1],
-      [1, 'push'],
-    ];
-    for (const sample of bad) {
-      has(check(md(), FILES, { ...MEAS, 'hand.yaml': [sample as Sample] }), 'invalid measurement for hand.yaml');
-    }
-    has(check(md(), FILES, { ...MEAS, 'build.yml': [...MEAS['build.yml'], [3, 'push', 61]] }), 'run 3 twice');
-    const many = Array.from({ length: 21 }, (_, i) => [i + 1, 'push', 60] as Sample);
-    has(check(md(), FILES, { ...MEAS, 'build.yml': many }), 'invalid measurement for build.yml: 0 to 20 samples');
-  });
-
-  it('fails on a heading, prose, a wrong header or a row with another number of cells', () => {
-    has(check(`# CI workflows\n\n${md()}`), 'the file holds only the table');
-    has(check(`${md()}\nSome prose.\n`), 'the file holds only the table');
-    has(check(md().replace('| main | staging |', '| staging | main |')), 'table header');
-    has(check(md().replace('| Ø mm:ss |', '| Ø mm:ss | n |')), 'table header');
-    has(check(''), 'table header');
-    has(check(replaced('build', '01:00 |', '01:00 | 2 |')), '6 cells, expected 5');
-  });
-
-  it('fails on a table without its delimiter row, with it later or twice', () => {
-    const lines = md().split('\n');
-    has(check([lines[0], ...lines.slice(2)].join('\n')), 'the delimiter row (| --- | ... |) must follow the header');
-    has(check([lines[0], ...lines.slice(2)].join('\n')), 'the table has no delimiter row');
-    has(check([lines[0], lines[2], lines[1], ...lines.slice(3)].join('\n')), 'must follow the header');
-    has(check([lines[0], '| --- | --- | --- | --- |', ...lines.slice(2)].join('\n')), 'must follow the header');
-    has(check([...lines.slice(0, 3), lines[1], ...lines.slice(3)].join('\n')), 'a second delimiter row');
-  });
-
-  it('fails on a blank line inside the table, and allows blank lines after it', () => {
-    const lines = md().split('\n');
-    has(check([...lines.slice(0, 4), '', ...lines.slice(4)].join('\n')), 'line 5: a blank line inside the table');
-    has(check([lines[0], '', ...lines.slice(1)].join('\n')), 'line 2: a blank line inside the table');
-    const errors = check([...lines.slice(0, 3), '', '', ...lines.slice(3, 5), '', ...lines.slice(5)].join('\n'));
-    expect(errors.filter((e) => e.includes('blank line'))).toEqual(['line 4: a blank line inside the table']);
-    expect(check(`${md()}\n\n\n`)).toEqual([]);
-    expect(check(`\n\n${md()}`)).toEqual([]);
-  });
-
-  it('fails on prose or a second link in the workflow cell', () => {
-    has(
-      check(replaced('build', '(../.github/workflows/build.yml)', '(../.github/workflows/build.yml) manual too')),
-      'exactly one link',
-    );
-    has(check(replaced('build', '| [Build]', '| See [Build]')), 'exactly one link');
-    const two = '[Build](../.github/workflows/build.yml), [Gate](../.github/workflows/gate.yml)';
-    has(
-      check(md([ROW.build.replace('[Build](../.github/workflows/build.yml)', two), ...others('build')])),
-      'exactly one link',
-    );
-    has(check(replaced('dyn', 'Q (GitHub-managed)', 'Q (GitHub-managed) daily')), 'links no workflow file');
+    has(check(RECORD, { ...FILES, 'skip.yml': { ...FILES['skip.yml'], jobs: { a: { if: 'true' } } } }), 'skip.yml');
   });
 });
 
@@ -428,7 +510,7 @@ describe('checkEntry and expectedLabels', () => {
     expect(expectedLabels('other.yml', { 'other.yml': fail }, 'main', notStarting)).toEqual(['push', 'PR']);
     const stale = { 'fail.yml': { on: { push: null }, jobs: { g: {} } } };
     has(failEntry({ main: 'push', staging: 'push', develop: 'push' }, stale), 'NOT_STARTING names pull_request_target');
-    has(check(md(), FILES, MEAS, { ...OPTS, liveSettings: ['gone.yml'] }), 'names gone.yml, which is no workflow');
+    has(check(RECORD, FILES, { ...OPTS, liveSettings: ['gone.yml'] }), 'names gone.yml, which is no workflow');
   });
 
   it('rejects an event outside the rules and a dispatch the checker cannot read', () => {
@@ -548,11 +630,17 @@ describe('helpers', () => {
     expect(parseCell('').error).toMatch(/unknown label ""/);
   });
 
-  it('formatMean rounds to the nearest second, half up, as mm:ss', () => {
-    expect(formatMean(14.65)).toBe('00:15');
-    expect(formatMean(59.5)).toBe('01:00');
-    expect(formatMean(182.3)).toBe('03:02');
-    expect(formatMean(6000)).toBe('100:00');
+  it('runsIn gives a pull request into develop a column of its own, and a release pull request that of its branch', () => {
+    const labels = { main: 'PR', staging: NONE, develop: 'PR' };
+    expect([runsIn(labels, 'PR'), runsIn(labels, 'develop')]).toEqual([true, false]);
+    expect([runsIn(labels, 'staging'), runsIn(labels, 'main')]).toEqual([false, true]);
+    const push = { ...NO, develop: 'push + dispatch' };
+    expect([runsIn(push, 'PR'), runsIn(push, 'develop')]).toEqual([false, true]);
+    expect([runsIn(NO, 'PR'), runsIn(NO, 'develop')]).toEqual([false, false]);
+    // a release check: only the branches its pull requests go into, not what starts it again elsewhere
+    const release = { main: 'PR', staging: 'push', develop: 'PR + schedule' };
+    const columns = (['PR', 'develop', 'staging', 'main'] as const).map((column) => runsIn(release, column, true));
+    expect(columns).toEqual([false, false, false, true]);
   });
 
   it('digestOf covers on and every job condition, and nothing else', () => {
@@ -570,17 +658,5 @@ describe('helpers', () => {
     expect(isManualOnly({ on: 'workflow_dispatch' })).toBe(true);
     expect(isManualOnly({ on: ['workflow_dispatch', 'push'] })).toBe(false);
     expect(isManualOnly({})).toBe(false);
-  });
-
-  it('checkSamples accepts an empty list and rejects a non-list', () => {
-    expect(checkSamples('x', [])).toEqual([]);
-    expect(checkSamples('x', null as unknown as Sample[])).toEqual(['invalid measurement for x: 0 to 20 samples']);
-  });
-
-  it('parseTable returns the rows of the table', () => {
-    const { rows, errors } = parseTable(md());
-    expect(errors).toEqual([]);
-    expect(rows.length).toBe(7);
-    expect(rows[0].cells[4]).toBe('01:00');
   });
 });

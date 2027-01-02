@@ -1,25 +1,29 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { base64 } from '@scure/base';
-import { bytesToHex } from '../bytes';
+import { bytesToHex, equalBytes, isBytes, wipe as wipeArrays } from '../bytes';
 import { WaystoneError } from '../errors';
+import { SHRINCS_C_SOURCE, WAYSTONE_SPECS } from '../sources';
 import { SHRINCS_WASM_BASE64, SHRINCS_WASM_SHA256 } from './shrincs-wasm';
 
 /**
- * SHRINCS (draft BIP 363, version 0.2.0) through one pinned implementation: shrincs-c, compiled to WebAssembly by
+ * SHRINCS (BIP 363, a draft, version 0.2.0) through one pinned implementation: shrincs-c, compiled to WebAssembly by
  * `shrincs/build-wasm.sh` and embedded in this package (`shrincs-wasm.ts`), so nothing is loaded from the network. The
- * Waystone node patch (`harness/regtest-node`) compiles the same vendored sources natively, so browser signing and
- * node verification run the same code. `__tests__/shrincs.test.ts` checks the module against the authors' published
- * vectors, which the pinned reference (`SHRINCS/bips@19e39029`, `bip-0363/impl/shrincs.py`) regenerates byte for byte.
+ * node patch of waystoneinfo/waystone.info compiles the same sources natively, so browser signing and node verification
+ * run the same code. `__tests__/shrincs.test.ts` checks the module against the authors' published
+ * vectors, which the pinned reference (`WAYSTONE_SPECS.shrincs`, `bip-0363/impl/shrincs.py`) regenerates byte for byte.
  *
- * Only what Waystone v2 uses: key generation with the FXMSS structure {0x00, 0x01}, stateless signing (no state, no
- * counter) and verification. The module keeps no secret between calls: each call wipes the module's input buffer and
+ * What it offers: key generation with the FXMSS structure {0x00, 0x01}, stateless signing (no state, no counter), and
+ * verification of stateless and stateful signatures. The module keeps no secret between calls: each call wipes the module's input buffer and
  * its whole stack before it returns, also when it fails.
  */
 
+const BIP = WAYSTONE_SPECS.shrincs;
+
+/** Both links point to the commits in `sources.ts`. */
 export const SHRINCS_SPEC = Object.freeze({
   bip: 'BIP 363 (draft) 0.2.0',
-  reference: 'https://github.com/SHRINCS/bips/blob/19e39029f73ff8a1b096ec67798d8d9675955406/bip-0363/impl/shrincs.py',
-  implementation: 'https://github.com/21Fruits/shrincs-c/tree/34992dc17533c29c7f61d58eebd37ee740e4ab3a',
+  reference: `https://github.com/${BIP.repository}/blob/${BIP.commit}/bip-0363/impl/shrincs.py`,
+  implementation: `https://github.com/${SHRINCS_C_SOURCE.repository}/tree/${SHRINCS_C_SOURCE.commit}`,
   license: 'MIT (shrincs-c), CC0-1.0 OR MIT (BIP 363 reference)',
   wasmSha256: SHRINCS_WASM_SHA256,
 });
@@ -29,7 +33,7 @@ export const SHRINCS_SECRET_KEY_BYTES = 82;
 export const SHRINCS_PUBLIC_KEY_BYTES = 48;
 export const SHRINCS_STATELESS_SIGNATURE_BYTES = 5777;
 export const SHRINCS_MAX_CONTEXT_BYTES = 255;
-/** The FXMSS structure of every Waystone key (unbalanced, depth 1); the stateful path is never used. */
+/** The FXMSS structure of every key this package makes (unbalanced, depth 1); it never signs with the stateful part. */
 export const SHRINCS_STRUCTURE: readonly number[] = Object.freeze([0x00, 0x01]);
 
 export interface ShrincsKeyPair {
@@ -41,11 +45,17 @@ export interface ShrincsKeyPair {
 /** The loaded module. Every method is synchronous, so a caller can wipe its keys right after. */
 export interface Shrincs {
   /**
-   * The key pair of a 48-byte seed. `structure` defaults to {@link SHRINCS_STRUCTURE}, the one Waystone uses; another
+   * The key pair of a 48-byte seed. `structure` defaults to {@link SHRINCS_STRUCTURE}, the one this package uses; another
    * one (2 bytes, a balanced depth of at most 8) exists only to reproduce the authors' key generation vectors.
    */
   keygen(seed: Uint8Array, structure?: Uint8Array): ShrincsKeyPair;
-  /** A 5777-byte stateless signature; `optRand` (16 bytes) or deterministic without it. */
+  /**
+   * A 5777-byte stateless signature; `optRand` (16 bytes) or deterministic without it. BIP 363 lets only a secret key
+   * sign that equals the output of key generation for the seed and the structure it holds (signing uses the roots in it
+   * without recomputing them), so every call generates the key again and compares all 82 bytes: `shrincs-invalid-key`
+   * for any difference, and for a structure `keygen` refuses. Another `sk_prf` alone is no difference: no root depends on
+   * it, so such a key is the genuine key of another seed, with the same public key.
+   */
   signStateless(message: Uint8Array, context: Uint8Array, secretKey: Uint8Array, optRand?: Uint8Array): Uint8Array;
   /** Never throws: false for any malformed input. */
   verify(message: Uint8Array, signature: Uint8Array, context: Uint8Array, publicKey: Uint8Array): boolean;
@@ -81,7 +91,7 @@ function runtime(): ShrincsWasmRuntime {
 }
 
 function checkBytes(value: Uint8Array, length: number): void {
-  if (!(value instanceof Uint8Array) || value.length !== length) throw new WaystoneError('shrincs-invalid-input');
+  if (!isBytes(value) || value.length !== length) throw new WaystoneError('shrincs-invalid-input');
 }
 
 /** Wraps an instantiated module; every input goes through its I/O buffer, which is wiped with the stack afterwards. */
@@ -115,66 +125,88 @@ export function shrincsFromExports(api: ShrincsExports): Shrincs {
     }
   };
 
-  return {
-    keygen(seed, structure) {
-      checkBytes(seed, SHRINCS_SEED_BYTES);
-      // A balanced tree of depth d costs 2^d leaves; nothing but the vectors (depth 8 at most) needs another structure.
-      if (structure !== undefined) {
-        checkBytes(structure, 2);
-        if (structure[0] === 0x01 && structure[1] > 8) throw new WaystoneError('shrincs-invalid-input');
+  const keygen = (seed: Uint8Array, structure?: Uint8Array): ShrincsKeyPair => {
+    checkBytes(seed, SHRINCS_SEED_BYTES);
+    // A balanced tree of depth d costs 2^d leaves; nothing but the vectors (depth 8 at most) needs another structure.
+    if (structure !== undefined) {
+      checkBytes(structure, 2);
+      if (structure[0] === 0x01 && structure[1] > 8) throw new WaystoneError('shrincs-invalid-input');
+    }
+    return run(() => {
+      const [seedAt, secretAt, publicAt, structureAt] = place([
+        seed,
+        new Uint8Array(SHRINCS_SECRET_KEY_BYTES),
+        new Uint8Array(SHRINCS_PUBLIC_KEY_BYTES),
+        structure ?? new Uint8Array(0),
+      ]);
+      if (api.ws_keygen(secretAt, publicAt, seedAt, structure ? structureAt : 0) !== 0) {
+        throw new WaystoneError('shrincs-keygen-failed');
       }
-      return run(() => {
-        const [seedAt, secretAt, publicAt, structureAt] = place([
-          seed,
-          new Uint8Array(SHRINCS_SECRET_KEY_BYTES),
-          new Uint8Array(SHRINCS_PUBLIC_KEY_BYTES),
-          structure ?? new Uint8Array(0),
-        ]);
-        if (api.ws_keygen(secretAt, publicAt, seedAt, structure ? structureAt : 0) !== 0) {
-          throw new WaystoneError('shrincs-keygen-failed');
-        }
-        const bytes = memory();
-        return {
-          secretKey: bytes.slice(secretAt, secretAt + SHRINCS_SECRET_KEY_BYTES),
-          publicKey: bytes.slice(publicAt, publicAt + SHRINCS_PUBLIC_KEY_BYTES),
-        };
-      });
-    },
+      const bytes = memory();
+      return {
+        secretKey: bytes.slice(secretAt, secretAt + SHRINCS_SECRET_KEY_BYTES),
+        publicKey: bytes.slice(publicAt, publicAt + SHRINCS_PUBLIC_KEY_BYTES),
+      };
+    });
+  };
+
+  /** Refuses a secret key (seed 48, sl_root 16, sf_structure 2, sf_root 16) that key generation does not make. */
+  const checkSecretKey = (key: Uint8Array): void => {
+    let made: ShrincsKeyPair;
+    try {
+      made = keygen(key.subarray(0, SHRINCS_SEED_BYTES), key.subarray(64, 66));
+    } catch (cause) {
+      throw new WaystoneError('shrincs-invalid-key', undefined, { cause });
+    }
+    const same = equalBytes(made.secretKey, key);
+    wipeArrays(made.secretKey);
+    if (!same) throw new WaystoneError('shrincs-invalid-key');
+  };
+
+  return {
+    keygen,
 
     signStateless(message, context, secretKey, optRand) {
       checkBytes(secretKey, SHRINCS_SECRET_KEY_BYTES);
       if (optRand !== undefined) checkBytes(optRand, 16);
-      if (!(message instanceof Uint8Array) || !(context instanceof Uint8Array)) {
+      if (!isBytes(message) || !isBytes(context)) {
         throw new WaystoneError('shrincs-invalid-input');
       }
       if (context.length > SHRINCS_MAX_CONTEXT_BYTES) throw new WaystoneError('shrincs-invalid-input');
-      return run(() => {
-        const [sigAt, messageAt, contextAt, secretAt, randAt] = place([
-          new Uint8Array(SHRINCS_STATELESS_SIGNATURE_BYTES),
-          message,
-          context,
-          secretKey,
-          optRand ?? new Uint8Array(0),
-        ]);
-        const length = api.ws_sign_stateless(
-          sigAt,
-          messageAt,
-          message.length,
-          contextAt,
-          context.length,
-          secretAt,
-          optRand ? randAt : 0,
-        );
-        if (length !== SHRINCS_STATELESS_SIGNATURE_BYTES) throw new WaystoneError('shrincs-sign-failed');
-        return memory().slice(sigAt, sigAt + length);
-      });
+      // The checked key is the one that signs: a copy, whatever becomes of the caller's bytes.
+      const key = new Uint8Array(secretKey);
+      try {
+        checkSecretKey(key);
+        return run(() => {
+          const [sigAt, messageAt, contextAt, secretAt, randAt] = place([
+            new Uint8Array(SHRINCS_STATELESS_SIGNATURE_BYTES),
+            message,
+            context,
+            key,
+            optRand ?? new Uint8Array(0),
+          ]);
+          const length = api.ws_sign_stateless(
+            sigAt,
+            messageAt,
+            message.length,
+            contextAt,
+            context.length,
+            secretAt,
+            optRand ? randAt : 0,
+          );
+          if (length !== SHRINCS_STATELESS_SIGNATURE_BYTES) throw new WaystoneError('shrincs-sign-failed');
+          return memory().slice(sigAt, sigAt + length);
+        });
+      } finally {
+        wipeArrays(key);
+      }
     },
 
     verify(message, signature, context, publicKey) {
       try {
         checkBytes(publicKey, SHRINCS_PUBLIC_KEY_BYTES);
-        if (!(message instanceof Uint8Array) || !(signature instanceof Uint8Array)) return false;
-        if (!(context instanceof Uint8Array) || context.length > SHRINCS_MAX_CONTEXT_BYTES) return false;
+        if (!isBytes(message) || !isBytes(signature)) return false;
+        if (!isBytes(context) || context.length > SHRINCS_MAX_CONTEXT_BYTES) return false;
         return run(() => {
           const [messageAt, sigAt, contextAt, publicAt] = place([message, signature, context, publicKey]);
           return (

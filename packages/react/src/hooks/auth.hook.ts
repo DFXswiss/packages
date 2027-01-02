@@ -3,6 +3,7 @@ import { Utils } from '@dfx.swiss/core';
 import {
   AccountMergeConfirmation,
   AccountMergePreview,
+  AddressStatus,
   AuthUrl,
   AuthWalletType,
   InviteConfig,
@@ -22,6 +23,17 @@ export interface AuthInterface {
   getSignMessage: (address: string) => Promise<string>;
   /** Returns the static sign message and, when the API issues one, the sign-in challenge with its expiry. */
   getSignInfo: (address: string) => Promise<SignMessage>;
+  /**
+   * Whether the API knows the address; `signature` is the one over `message` of `getSignInfo`, not over its challenge,
+   * and `key` the public key where the chain needs it. It leaves the open session out and opens none.
+   */
+  addressStatus: (address: string, signature: string, key?: string) => Promise<AddressStatus>;
+  /**
+   * Signs in with the open session, on 409 once more without it. `accountId` adds the address to exactly this account
+   * or fails; `token` is the session to send instead of the open one. With either it sends exactly one request, because
+   * a repeat without the session would open a separate account, and a 401 leaves the open session alone.
+   * An empty string as `token` counts as given: that one request then sends no session.
+   */
   authenticate: (
     address: string,
     signature: string,
@@ -33,6 +45,8 @@ export interface AuthInterface {
     recommendationCode?: string,
     language?: string,
     challenge?: string,
+    accountId?: number,
+    token?: string,
   ) => Promise<SignIn>;
   signIn: (
     address: string,
@@ -149,6 +163,13 @@ export function useAuth(): AuthInterface {
     [getSignInfo],
   );
 
+  const addressStatus = useCallback(
+    async (address: string, signature: string, key?: string): Promise<AddressStatus> => {
+      return call({ url: AuthUrl.addressStatus, method: 'POST', data: { address, signature, key }, token: false });
+    },
+    [call],
+  );
+
   const authenticate = useCallback(
     async (
       address: string,
@@ -161,6 +182,8 @@ export function useAuth(): AuthInterface {
       recommendationCode?: string,
       language?: string,
       challenge?: string,
+      accountId?: number,
+      token?: string,
     ): Promise<SignIn> => {
       const data = getParams(
         address,
@@ -175,6 +198,10 @@ export function useAuth(): AuthInterface {
         challenge,
       );
       const config: CallConfig = { url: AuthUrl.auth, method: 'POST', data };
+
+      if (accountId !== undefined || token !== undefined) {
+        return call<SignIn>({ ...config, data: { ...data, accountId }, token, skipAuthHandling: true });
+      }
 
       return call<SignIn>(config).catch((e: ApiError) => {
         if (e.statusCode === 409) return call<SignIn>({ ...config, token: false });
@@ -363,6 +390,7 @@ export function useAuth(): AuthInterface {
     () => ({
       getSignMessage,
       getSignInfo,
+      addressStatus,
       authenticate,
       signIn,
       signUp,
@@ -384,6 +412,7 @@ export function useAuth(): AuthInterface {
     [
       getSignMessage,
       getSignInfo,
+      addressStatus,
       authenticate,
       signIn,
       signUp,

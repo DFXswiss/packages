@@ -8,9 +8,11 @@ packages to npm:
 - `@dfx.swiss/react-components`
 - `@dfx.swiss/bip322-multisig`
 - `@dfx.swiss/wallet`
-- `@dfx.swiss/waystone` (BIP-360 P2MR and the experimental offline Waystone signing demo; depends on no other
-  package of this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet`
-  depends on it)
+- `@dfx.swiss/waystone` (applies the [Waystone standard](https://waystone.info/standard/); depends on no other package of
+  this workspace and on no React, which its `.eslintrc.json` and tests enforce; `@dfx.swiss/wallet` depends on it)
+
+waystone.info alone defines the Waystone standard. The packages here follow it: a rule, version or chain parameter of
+Waystone in this repository is a copy of the standard's, never one of our own.
 
 The packages are consumed as pinned npm dependencies by other DFX.swiss apps (e.g.
 `DFXswiss/app`), so breaking changes ripple downstream through those version
@@ -60,8 +62,8 @@ containing characters outside `A-Za-z0-9._/-`, infrastructure
 `.eslintrc.json`, `.prettierrc`, `.github/workflows/`, `scripts/pr-ci-scope.sh`, which decides the scope,
 `scripts/pr-ci-selected.sh`, which decides whether a reduced run tests the wallet,
 `scripts/coverage-exemptions-processor.js`, which the Jest config of core, react and wallet loads, and
-`scripts/version-commit.mjs`, `scripts/release-ancestry.sh` and `scripts/record-staging-in-develop.sh`, which the
-wallet tests run),
+`scripts/version-commit.mjs`, `scripts/shared-version.mjs`, `scripts/release-ancestry.sh` and
+`scripts/record-staging-in-develop.sh`, which the wallet tests run),
 and any deleted file
 under `packages/` also trigger a full run.
 
@@ -80,7 +82,7 @@ under `packages/` also trigger a full run.
   (enforced by its `.eslintrc.json` and `no-static-sdk-import.test.ts`). Both SDKs can open
   their own connections and are therefore subject to the wallet client rule below; of the
   Breez SDK the wallet uses only the local signers, which open none. The hardware wallet SDKs
-  (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `bitbox-api`) are optional peer dependencies of the
+  (`@ledgerhq/*`, `ledger-bitcoin`, `@trezor/*`, `@bitboxswiss/bitbox-api`) are optional peer dependencies of the
   hardware signers (subpath exports `@dfx.swiss/wallet/hardware/*`) and load the same way, each only in
   its own module of `src/hardware/sdk/`, which only its signer imports, so an app bundles only the SDKs
   of the signers it imports.
@@ -114,7 +116,7 @@ What the check reports, besides the imports above (the same list as in the walle
   HTTP and socket clients `axios`, `undici`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`,
   `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`, `ethers`, `viem`, `web3`, and
   the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
-  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `@bitboxswiss/` (exempt only as the extension below
   says); another package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL
   (`https:`, `data:`); `require` used other than as a direct call, `module.require`,
@@ -141,7 +143,7 @@ What the check reports, besides the imports above (the same list as in the walle
 with their own connections besides the listed violations is `src/hardware/` of `@dfx.swiss/wallet`
 (the subpath exports `@dfx.swiss/wallet/hardware/*`, never imported by the passkey wallet): Ledger,
 Trezor (Trezor Connect, which runs in Trezor's own page or Trezor Suite) and BitBox02 SDKs, to read
-an account xpub, show an address and sign a PSBT the package checked. Wallet data still comes only
+an account xpub, show an address, and sign a PSBT or a key proof the package checked. Wallet data still comes only
 from wallet-api, and signed transactions go to wallet-api. The check lists these modules in
 `NETWORK_MODULES` and exempts exactly one import per SDK, each in its own module of `hardware/sdk/`,
 one entry per module in `HARDWARE_TRANSPORT_EXEMPTIONS` of the same test; an entry that is not found fails it, any other
@@ -337,6 +339,11 @@ DFXswiss/app.
      `derivation/keyring.ts:99-110`): Bitcoin BIP-84 `m/84'/0'/0'` on mainnet (`m/84'/1'/0'` on testnet4, regtest and Mutinynet)
      with receive chain 0 and change chain 1; EVM `m/44'/60'/0'/0/i`; the Spark identity `m/8797555'/1'/0'`
      (`derivation/spark-keys.ts:10`).
+   - The key of the wallet in a multisig wallet of own keys (`multisigAccountPath` in `derivation/bitcoin-keys.ts`,
+     `KeyRing.bitcoinMultisigAccount`; approved by the owner on 2026-12-29): BIP-48 account 0 for native segwit,
+     `m/48'/0'/0'/2'` on mainnet and `m/48'/1'/0'/2'` on testnet4, regtest and Mutinynet, from the same BIP-39 seed, with
+     receive chain 0 and change chain 1. The known-answer vectors are in
+     `packages/wallet/src/__tests__/multisig-keys.test.ts`, their keys and addresses in `multisig-fixtures.ts` there.
 
 6. Every input of a derivation, a key or an associated data is a constant that is the same on every platform, or an
    input of the user (the PRF output, the password) or an id wallet-api stores (wallet account, credential, secret and
@@ -364,9 +371,12 @@ The rules for feature switches are those of A38
 
 Local facts: this repository has no feature switches of its own. `DEFAULT_REGTEST_ENVS`
 (`packages/wallet/src/config/environment.ts`) is a per-environment list, but no feature switch: it is a fixed
-safety rule (decision D28: regtest is never offered in production and is refused in code whatever the list
-says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
-override the list), so it stays outside this rule. The switches the packages follow are
+safety rule (decision D28: Bitcoin and Spark regtest are never offered in production and are refused in code whatever
+the list says; by default only LOC, and the network of the wallet-api wallet is never regtest in DEV, STG or PRD; the app may
+override the list), so it stays outside this rule. So is `WAYSTONE_TRIPLE_ENVS`
+(`packages/wallet/src/waystone/triple-wallet.ts`): the stable Waystone identity, which derives keys of a test network
+only, opens on DEV, STG and PRD where the app names the environment; it is the sole exception to the refusal of regtest
+on PRD, and its gate opens no other regtest path. The switches the packages follow are
 `walletFamilies`, `walletLookups` and `walletFeatures` in `src/config/environments/<env>.ts` of
 DFXswiss/wallet-api, the three switch groups of its `EnvironmentConfig`. The
 packages receive the families as `families` of `GET /v1/wallet/config` (for example `families.spark`, passed
@@ -470,7 +480,8 @@ deviations of this repository.
 Local facts: the gate of the Hub of agent.dfx.swiss judges A38 with its check run `agent/approval`; this repository
 runs no A38 guard workflow, and `lifecycle.auto_ready` is false. A change below `.github/workflows/` is never
 approved by the Hub; a person merges it. Repo job selection: `.github/a38.json`. Target-branch applicability
-and auto-merge: `.github/pr-guard.json`, which the Hub reads from the default branch.
+and the required check: `.github/pr-guard.json`. Classes of auto-merge: `.github/auto-merge.json`. The Hub reads the
+last two from the default branch. Which reviews a pull request needs: "Reviews" below.
 
 This is a **public** repository. GitHub-hosted runners still execute PR CI
 (check name `Lint, build and test`, the job `build`, green only when its two parts `packages` and `wallet`
@@ -485,6 +496,25 @@ gate of the release pull requests are excluded. Two steps of the part `packages`
 package-lock.json and workspace manifests` (its test also runs in `npx lerna run test`) and `Check
 that coverage exemptions only shrink`, which needs the PR base; run the latter locally as shown
 under "Coverage gate".
+
+### Reviews
+
+A pull request into `develop` gets Review 1 and then Review 2. Which of them Ready and a merge need, and who decides
+that, is defined by A38
+([Which reviews Ready and a merge need](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#which-reviews-ready-and-a-merge-need)).
+This section is the one place of this repository on that question; every other text refers to it. Local facts:
+
+- **Merge setting:** the value of the organization's merge setting for this repository and a base is read on the page
+  `/o/<org>/settings/merge-rules` of agent.dfx.swiss or with `agent-platform repo merge-rule list --org <org_id>`. No
+  document of this repository repeats it.
+- **Records:** the reviews of this repository are records of the platform, no comments. What counts as one, and whether
+  it stays valid at a new head, says only
+  [Review records](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
+- **`one_review_authors`** in `.github/pr-guard.json` waives no review on the platform: neither Ready nor the merge of
+  the Hub depends on it. The local `agent` CLI of DFXswiss/agent still reads the list from the default branch. For a
+  pull request whose opener is listed, it can close its own task without a second review, and its coordinator, outside
+  its A38 mode, can take the pull request out of draft without one. The A38 guard and the approval gate act on the
+  list only where reviews are comments, which they are not here.
 
 ### GitHub Actions
 
@@ -576,24 +606,16 @@ on a comment and after `pr.yaml` with a token that may write commit statuses; it
 out nothing and runs no code of a pull request. Every action from outside this repository is pinned to a
 full commit SHA.
 
-Draft pull requests run the GitHub PR CI job. Ready does not start CI. When a pull
-request becomes Ready is defined by A38
-([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)).
+Draft pull requests run the GitHub PR CI job. Ready does not start CI. Who takes a pull
+request out of draft is defined by A38
+([Ready and who merges](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#ready-and-who-merges)); which
+reviews that needs: see "Reviews".
 
 GitHub holds fork runs from external contributors as `action_required`. Until
 the Hub releases held runs (`release_held_runs` of the approval policy,
 [ADR-871](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md)
 of DFXswiss/agent, phase 2), a maintainer with write access approves them once the review
-records for the current head exist.
-
-Which reviews a pull request needs and what counts as one is defined by A38
-([Reviews and how long they stay valid](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#reviews-and-how-long-they-stay-valid)).
-Local fact: the reviews of this repository are records, so the list
-`one_review_authors` in `.github/pr-guard.json` waives no review
-([Review records](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records)). Give the review records for the current
-head before asking a maintainer to approve held fork runs: with them the
-review rule is met. Whether a review stays valid at a new head is decided only by
-[the central rule of DFXswiss/agent](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records).
+records for the current head exist (see "Reviews"); give the records before asking for the approval.
 
 #### Default CI budget
 
@@ -694,7 +716,7 @@ No merge into `staging` or `main` publishes to npm (see "Stable release by hand"
   - `chore: promote ESLint warnings to errors`
 
   This is not just convention: releases are produced with
-  `lerna version --conventional-commits`, so the commit type (`feat`, `fix`, `BREAKING
+  `lerna version --conventional-commits` (through `scripts/shared-version.mjs`), so the commit type (`feat`, `fix`, `BREAKING
 CHANGE`, …) directly determines the version bump. Use `feat!:` or a
   `BREAKING CHANGE:` footer for breaking changes.
 
@@ -742,9 +764,34 @@ This section is the single allowed mention of a private repository in this repos
 ## Versioning & releases — do not hand-bump
 
 Versioning and publishing are done by the publish workflow
-(`.github/workflows/publish.yaml`) using Lerna, and packages are versioned
-independently (`lerna.json`: `"version": "independent"`). Beta releases run
+(`.github/workflows/publish.yaml`) using Lerna. Beta releases run
 automatically; the stable release is started by a person (below).
+
+### Which packages share a version
+
+`@dfx.swiss/core`, `@dfx.swiss/react` and `@dfx.swiss/wallet` always carry the same version and are released together.
+`@dfx.swiss/waystone`, `@dfx.swiss/bip322-multisig` and `@dfx.swiss/react-components` each count on their own. Lerna
+knows only one version for all packages or one per package (`lerna.json`: `"version": "independent"`), so
+`scripts/shared-version.mjs` runs Lerna's version command and extends it for the three. Its constant `GROUP` is the one
+definition of these packages (`node scripts/shared-version.mjs group` prints it). Never call `lerna version` directly.
+
+- **What releases the three:** a change in any of them, or in a package one of them depends on (a change in waystone
+  releases wallet, and so all three). A push that touches none of these releases none of them. When the sync of a stable
+  release leaves `develop` with exactly the files of that release, the next beta release looks for changes, of every
+  package, since that sync commit.
+- **The number:** counted from the highest version of the three, with the largest bump any of them needs: a `feat` in
+  react alone after a stable release gives all three the next minor. A number that one of them already has as a tag or
+  on npm, also an unpublished one, is skipped. When npm does not answer, the release fails.
+- **Versions that differ** are brought together by the next beta release, also without a change in one of the three: all
+  get the number after the highest.
+- **Changelog:** at a beta release, a package without a change since its previous version gets the entry "No change in
+  this package", which names the packages that share the version, when the tag of that previous version is in the
+  checkout. Otherwise Lerna's note "Version bump only" stays: for changes the changelog does not list (such as `chore`),
+  at a stable release for the changes of the betas, and without that tag, as in the recount after a stable release whose
+  version `develop` is above.
+- **Guard:** `node scripts/shared-version.mjs check` fails when the manifests of the three, the ranges on them,
+  `package-lock.json` or their tags do not agree. In a release of the three it runs before the version commit, before the
+  push and before the publish, in every other run before the publish.
 
 **Feature PRs must touch source only.** Do **not** manually edit in a feature PR:
 
@@ -767,7 +814,23 @@ nothing. The stable release (graduate to stable versions, sync `main` back to `d
 publish them under `latest`) runs only when a person starts `Publish packages` on `main`
 via `workflow_dispatch`, after the release pull request is merged. `lerna publish
 from-package` publishes whatever is missing, so the same dispatch also recovers a stable
-release that failed halfway. A dispatch on `develop` re-publishes beta.
+release that failed halfway. A dispatch on `develop` re-publishes beta. Re-running the failed run does the same on both
+branches while the version commit its first attempt pushed is the head of the branch: it goes on from that commit and
+creates no new version. After a newer push to the branch an old run publishes nothing, so it never takes a dist-tag back
+to an older version:
+
+- **Beta:** `node scripts/shared-version.mjs publish-beta` compares the checked-out commit with the head of `develop` on
+  GitHub right before the publish. When they differ, the run ends green with a notice, and the run of the newer commit
+  publishes what is missing. When there is no such run, dispatch on `develop`. While the versions of core, react and
+  wallet differ, the guard fails such a run instead.
+- **Stable:** the run fails before the publish. When its first attempt already pushed the release, the re-run versions the
+  dispatched commit again and stops at the existing tags or, when no tag collides (only core, react and wallet were
+  prereleases, and their taken number is skipped), at the rejected push of `main`. Otherwise the push of `main` right
+  before the publish is rejected. Dispatch on `main` instead.
+
+A beta run on `develop` fails and publishes nothing while npm lacks a stable version that `develop` carries, as after a
+stable release whose publish failed: it would publish that version under `beta` instead of `latest`. Dispatch on `main`
+first, then on `develop`.
 
 The run creates the release commit of `main` and its sync into `develop` in its own checkout and pushes both branches
 and the tags in one atomic push before it publishes to npm. A run that is cancelled or fails therefore updates both
@@ -776,8 +839,8 @@ branches or none:
 - The push is rejected when `develop` moved during the run; nothing is pushed or published. Dispatch again.
 - When `develop` is ahead of the release, the same push carries a `Publish` commit that counts its next prereleases from
   the new stable versions. A package whose betas on `develop` are already above its new stable version keeps its
-  `develop` version and counts on from its newest beta, so no version is counted twice. They reach npm with the next
-  push to `develop` or a dispatch there.
+  `develop` version and counts on from its newest beta, so no version is counted twice. Core, react and wallet keep one
+  version in both cases. They reach npm with the next push to `develop` or a dispatch there.
 - When `staging` took a newer release from `develop` before the dispatch, the same push also records `staging` as merged
   into `develop`, without a change of content (`scripts/record-staging-in-develop.sh`), so that both keep one merge
   base.
@@ -822,9 +885,11 @@ bash scripts/release-by-hand.sh build main            # or develop for a beta; p
 bash ~/dfx-release-out/tools/release-by-hand.sh publish  # the npm owner confirms the printed links
 ```
 
-`build` first copies both scripts to `$OUT/tools`, because `main` may hold an older state of them; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
-`lerna version --conventional-commits` (graduate on `main`, beta prerelease on `develop`) without
-commit, tag or push, the four Lerna tasks of CI, and `npm pack` for every package whose version changed.
+`build` first copies its scripts to `$OUT/tools`, because `main` may hold an older state of them; `publish` runs from that copy. Then `build` checks out `origin/<branch>`, runs `npm ci`,
+`shared-version.mjs` (`stable` on `main`, `beta` on `develop`) without
+commit, tag or push, the four Lerna tasks of CI, the guard of the shared version, and `npm pack` for every package
+whose version changed (core, react and wallet always together). After a `publish` that failed halfway, run `publish`
+again, not `build`: it skips what npm already has, while a new `build` would count past it.
 Check the tarballs in `$OUT` before publishing: no prerelease suffix under `latest`, dependent packages
 point to the new `core`. `publish` checks `SHA256SUMS`, publishes only the tarballs listed there and
 refuses a package it does not know, and logs out at the end.
@@ -863,6 +928,6 @@ After publishing, check `npm view @dfx.swiss/<package> dist-tags` and a fresh
    version and internal ranges as each `package.json`. PR CI runs it in every run (step `Check
 package-lock.json and workspace manifests`), after failing when `npm install` changed
    `package-lock.json`.
-2. Annotated tags `<package>@<version>` on its merge commit. Without them the next `lerna version`
-   compares against older tags and bumps again.
+2. Annotated tags `<package>@<version>` on its merge commit, for core, react and wallet all three or none (the guard
+   refuses a part). Without them the next `lerna version` compares against older tags and bumps again.
 3. For a stable release, `main` gets the state with the next releases `develop -> staging` and `staging -> main`.

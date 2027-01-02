@@ -40,6 +40,7 @@ if (wallet.destination.status === 'ready' && wallet.destination.destination.fami
 }
 // wallet.sending: checking -> preparing -> confirming { prepared, passkeyRequired } -> [verifying] -> signing -> following -> done { result } | failed { code }
 confirmButton.onclick = () => wallet.confirmSend(); // in the click handler itself; or declineSend(), or renewSend() for a current package
+cancelButton.onclick = () => wallet.cancelSend(); // while checking, preparing or confirming, before the first confirmSend(): sending is idle at once
 ```
 
 - **State:** `session`, `balance` (`syncedAt` is how fresh the sats are at wallet-api, `loadedAt` when this screen read
@@ -70,6 +71,27 @@ confirmButton.onclick = () => wallet.confirmSend(); // in the click handler itse
   payment names why in `result.send.errorCode`: `leaf-limit` and `answer-too-large` mean it is too large to sign
   (`sparkSendSizeError(result.send)`; the same amount again will not work, a smaller one may). Only `result.mayPayAgain` allows
   a new payment; `unknown` and `pending` must not be paid again, follow them with `followSend(sendId)`.
+- **Cancel before the yes:** `cancelSend()` cancels a send while `sending.stage` is `checking`, `preparing` or
+  `confirming`, so a screen that starts preparing right after the scan can let the user leave. `sending` is `idle` at
+  once and the screen is free for the next payment. The confirm step of the cancelled send is not shown and is never
+  answered with a yes, nothing is confirmed or signed, and the session closes the send as `user-declined` as soon as
+  wallet-api has prepared it (wallet-api refuses only a prepared send), with its record on the device removed as for a
+  declined send (it stays while another send of the same request id goes on with it, and for a send taken up from
+  another payment of the same invoice until `sends` is read). The end of the cancelled call never reaches `sending`;
+  `sends` is read again then, so the send leaves `sends.open` once it is closed (one that could not be closed stays
+  there, decline-only unless it was taken up from another payment). From `confirmSend()` on, and in every other stage,
+  `cancelSend()` does nothing: a send that is signed or may be signed is only followed. When a package is renewed after
+  the yes and shown again, `sending` is `confirming` once more: `declineSend()` is the way out there.
+  `declineSend()` is unchanged: it answers the confirm step `false` and keeps `sending` on the send until the session
+  closed it (`failed` with `spark-send-declined`). `resetSend()` still does nothing while a send is on its way.
+  - **A new `send` while the cancelled one is still closing** has a state of its own. Only a send of the same payment
+    meets the cancelled one, in the session (`@dfx.swiss/wallet`, README "Cancel before the yes"): with the same
+    request id (`resumeSend`, `retrySend`) or the same invoice it takes nothing over, but stays `checking` until the
+    close of the cancelled send has ended, then posts again and gets the send as wallet-api holds it (with the same
+    invoice a send of its own, also when that close ended just before the session read the cancelled send; with the same
+    request id it ends `done` with `result.outcome` `refused`, or, when that refusal did not go through, goes on to
+    `confirming` with the send still prepared). `cancelSend()` works while it waits. A send to anything else starts at
+    once and never waits.
 - **Passkey confirmation of a send:** wallet-api's feature `transactionPasskeyConfirmation`, enforced by wallet-api
   and asked by the session (`confirmTransaction` of `SparkDeviceSession` in `@dfx.swiss/wallet`); this package has no
   option and no state of its own for it.
@@ -120,9 +142,19 @@ clientRequestId })` takes the same send up again, `followSend(sendId)` follows a
   `family-disabled`, `unauthorized`, or one of the identity proof: `account-missing` (the session was given no
   `accountId`), `identity-challenge-invalid`, `identity-proof-required`, `identity-proof-invalid`, `identity-in-use`
   (another account holds a live session on this Spark identity).
-- **Unmount:** the hook stops following the session and refreshing, and declines a send that still waits for the user.
-  It never disconnects the session.
+- **Unmount:** the hook stops following the session and refreshing, declines a send that still waits for the user, and
+  cancels a send the user has not said yes to (as `cancelSend()`: the session closes it once it is prepared). A send
+  after the yes is left to the session, which follows it. It never disconnects the session.
 - **Shared state:** `SparkWalletContextProvider` (props: `session` and the options) calls the hook once;
   `useSparkWalletContext()` reads it below. `SparkWalletStore` is the same state without React.
 - **wallet-api calls:** `useWalletApi(sessionToken)` has `checkDestination(request)` (`POST wallet/destination`, switch
-  `destinationCheck` of `getConfig().features`) and `renewSparkSend(id)`.
+  `destinationCheck` of `getConfig().features`) and `renewSparkSend(id)`. The payments of an OpenCryptoPay link (switch
+  `openCryptoPay`) are `createOpenCryptoPayPayment`, `getOpenCryptoPayPayment`, `renewOpenCryptoPayPayment`,
+  `selectOpenCryptoPayMethod`, `prepareOpenCryptoPayPayment`, `submitOpenCryptoPayPayment`,
+  `prepareOpenCryptoPayRecovery` and `submitOpenCryptoPayRecovery`. After a reload `unfinishedOpenCryptoPayIds(account)`
+  names the payments still being sent, oldest first, for `getOpenCryptoPayPayment`.
+- **EVM networks:** while `families.evm` and the network are on in `getConfig()`, `useWalletApi(sessionToken)` reads
+  them with `getEvmAccount(network)`, `getEvmTransactions(network, query)` and `getEvmFees(network)`. A payment is
+  `prepareEvmSend`, then `getEvmPayment` until it is no longer `estimating`, the device's check and signature
+  (`@dfx.swiss/wallet`), then `submitEvmSend`. `cancelEvmSend` releases a prepared payment; `prepareEvmSpeedUp` and
+  `prepareEvmCancel` make a new version of a sent one.

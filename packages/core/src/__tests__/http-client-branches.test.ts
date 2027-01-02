@@ -1,5 +1,4 @@
-import { DfxHttpClient, ResponseType } from '../client/DfxHttpClient';
-import { ApiException } from '../definitions/error';
+import { ApiException, DfxHttpClient, ResponseType } from '../index';
 
 type FetchMock = jest.Mock<Promise<unknown>, [string, RequestInit]>;
 
@@ -152,6 +151,75 @@ describe('DfxHttpClient', () => {
     });
   });
 
+  it('hands a signal to the request and turns its abort into status 0', async () => {
+    const fetchFn: FetchMock = jest.fn(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    );
+    const controller = new AbortController();
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal });
+    expect(lastInit(fetchFn).signal).toBe(controller.signal);
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
+  it.each([
+    ['a JSON body', { responseType: ResponseType.JSON }, {}],
+    ['a text body', { responseType: ResponseType.TEXT }, {}],
+    ['a blob body', { responseType: ResponseType.BLOB }, {}],
+    ['the body of an error', {}, { ok: false, status: 500 }],
+  ])('turns an abort while %s is read into status 0', async (_label, config, init) => {
+    const controller = new AbortController();
+    const body = () =>
+      new Promise((_resolve, reject) => {
+        controller.signal.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response({ json: body, text: body, blob: body, ...init }));
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal, ...config });
+    // The headers have arrived and the body is being read.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
+  it.each([
+    ['a JSON body', { responseType: ResponseType.JSON }, {}],
+    ['a text body', { responseType: ResponseType.TEXT }, {}],
+    ['a blob body', { responseType: ResponseType.BLOB }, {}],
+    ['the body of an error', {}, { ok: false, status: 500 }],
+  ])('rejects with status 0 when %s is still read to its end after an abort', async (_label, config, init) => {
+    const controller = new AbortController();
+    const body = async () => {
+      controller.abort();
+      return {};
+    };
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response({ json: body, text: body, blob: body, ...init }));
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal, ...config });
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+  });
+
+  it('rejects with status 0, without the special handling, when the headers still arrive after an abort', async () => {
+    const controller = new AbortController();
+    const fetchFn: FetchMock = jest.fn().mockImplementation(async () => {
+      controller.abort();
+      return response({ status: 403 });
+    });
+    const action = jest.fn();
+    const specialHandling = { statusCode: 403, action };
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', signal: controller.signal, specialHandling });
+    await expect(call).rejects.toMatchObject({ statusCode: 0, message: 'Network error: aborted' });
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it('leaves the error of a text body that breaks off without an abort as it is', async () => {
+    const broken = new Error('broken');
+    const fetchFn: FetchMock = jest.fn().mockResolvedValue(response({ text: () => Promise.reject(broken) }));
+    const call = client(fetchFn).request({ url: 'a', method: 'GET', responseType: ResponseType.TEXT });
+    await expect(call).rejects.toBe(broken);
+  });
+
   it('turns error responses into ApiException', async () => {
     const fetchFn: FetchMock = jest.fn();
     const http = client(fetchFn);
@@ -188,6 +256,7 @@ describe('DfxHttpClient', () => {
           code: 'PaymentUnresolved',
           retryable: true,
           prepareId: 'p-1',
+          openCryptoPayId: '0193002d-0000-7000-8000-0000000000c1',
         }),
       }),
     );
@@ -198,6 +267,7 @@ describe('DfxHttpClient', () => {
       code: 'PaymentUnresolved',
       retryable: true,
       prepareId: 'p-1',
+      openCryptoPayId: '0193002d-0000-7000-8000-0000000000c1',
     });
     // Fields of another type are not taken.
     fetchFn.mockResolvedValueOnce(
@@ -212,14 +282,31 @@ describe('DfxHttpClient', () => {
           prepareId: 7,
           userMessage: 1,
           sendId: 9,
+          openCryptoPayId: 3,
+          reason: 9,
         }),
       }),
     );
     const odd = (await http.request({ url: 'a', method: 'GET' }).catch((e) => e)) as ApiException;
+    expect(odd.reason).toBeUndefined();
     expect(odd.retryable).toBeUndefined();
     expect(odd.prepareId).toBeUndefined();
     expect(odd.userMessage).toBeUndefined();
     expect(odd.sendId).toBeUndefined();
+    expect(odd.openCryptoPayId).toBeUndefined();
+
+    // PrepareExpired names why the prepared payment can no longer be sent.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 410,
+        json: async () => ({ statusCode: 410, message: 'x', code: 'PrepareExpired', reason: 'inputsSpent' }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'PrepareExpired',
+      reason: 'inputsSpent',
+    });
 
     // SparkInvoiceSendOpen names the send that holds the invoice.
     fetchFn.mockResolvedValueOnce(
@@ -240,6 +327,20 @@ describe('DfxHttpClient', () => {
       code: 'SparkInvoiceSendOpen',
       sendId: '5d3c6f0e-8f2b-4a7e-9c55-2c1d7e0a9b11',
       prepareId: undefined,
+    });
+
+    // DestinationUnsupported says why an EVM text cannot be paid.
+    fetchFn.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 400,
+        json: async () => ({ statusCode: 400, message: 'x', code: 'DestinationUnsupported', reason: 'assetNotListed' }),
+      }),
+    );
+    await expect(http.request({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      code: 'DestinationUnsupported',
+      reason: 'assetNotListed',
+      openCryptoPayId: undefined,
     });
 
     // FeeRateOutOfRange (feature customFeeRate of wallet-api) carries the bounds of a custom fee rate, in 0.1 sat/vB
@@ -334,4 +435,22 @@ describe('DfxHttpClient', () => {
       message: 'Unknown error',
     });
   });
+
+  it.each<[string, number, unknown, true | undefined]>([
+    ['a gateway answers 502 with the body of a refusal', 502, 400, true],
+    ['a refusal names a server error', 400, 502, true],
+    ['the body names the status as text', 400, '400', true],
+    ['the body names null', 400, null, true],
+    ['the body names the same status', 400, 400, undefined],
+    ['the body names none', 400, undefined, undefined],
+  ])(
+    'keeps the status of the body, and beside it the one of the answer, when %s',
+    async (_l, status, named, conflict) => {
+      const json = async () => ({ statusCode: named, message: 'x', code: 'X' });
+      const http = client(jest.fn().mockResolvedValue(response({ ok: false, status, json })));
+      const error = (await http.request({ url: 'a', method: 'POST' }).catch((e) => e)) as ApiException;
+      expect(error).toMatchObject({ statusCode: named ?? status, httpStatus: status, message: 'x', code: 'X' });
+      expect(error.statusConflict).toBe(conflict);
+    },
+  );
 });

@@ -15,7 +15,9 @@ import {
   type WalletWaystoneLiveAddressRequest,
   type WalletWaystoneLiveFaucet,
   type WalletWaystoneLiveFaucetEntry,
+  type WalletWaystoneLiveIncoming,
   type WalletWaystoneLiveInput,
+  type WalletWaystoneLiveMode,
   type WalletWaystoneLivePayment,
   type WalletWaystoneLivePrepare,
   type WalletWaystoneLivePrepareRequest,
@@ -46,22 +48,29 @@ function lastCall(mock: ReturnType<typeof createMockHttpClient>) {
 
 describe('WalletApi Waystone regtest experiment', () => {
   it('prepares with the wallet session, explicit token first', async () => {
-    const leaf: WalletWaystoneLeaf = { leafVersion: 192, script: '20ac', leafHash: '00', controlBlock: 'c1' };
+    const leaf: WalletWaystoneLeaf = { leafVersion: 194, script: '21ac', leafHash: '00', controlBlock: 'c2' };
     const prevout: WalletWaystonePrevout = { amountSats: 100000, scriptPubKey: '5220' };
-    const unsupported: WalletWaystoneUnsupported = { part: 'shrincs', reason: 'not specified' };
+    const unsupported: WalletWaystoneUnsupported = { part: 'consensus', reason: 'drafts' };
     const prepared: WalletWaystonePrepare = {
       network: 'regtest',
       blockchain: 'BitcoinRegtest',
       broadcast: false,
-      sources: { bip360: { version: '0.13.0', commit: '01b72c1d9261c9c8fef2708387824180c217ee4f' } },
+      rulesVersion: 3,
+      sources: {
+        wayscript: {
+          repository: 'BitcoinWaystone/bips',
+          commit: '411ae09456b249a0410ce0a06d2600cd4137f228',
+          file: 'bip-wayscript.md',
+        },
+      },
       output: { merkleRoot: '00', scriptPubKey: '5220', address: 'bcrt1z' },
       leaves: [leaf],
-      spend: { unsignedTx: '02', inputIndex: 0, prevouts: [prevout], leafIndex: 0, hashType: 0, sigHash: '00' },
+      spend: { unsignedTx: '02', inputIndex: 0, prevouts: [prevout], leafIndex: 0, hashType: 1, sigHash: '00' },
       unsupported: [unsupported],
     };
     const mock = createMockHttpClient(prepared);
     const api = new WalletApi(mock);
-    const request: WalletWaystonePrepareRequest = { publicKey: 'ab'.repeat(32) };
+    const request: WalletWaystonePrepareRequest = { publicKey: `01${'ab'.repeat(32)}` };
 
     await expect(api.waystoneRegtestPrepare(request)).resolves.toBe(prepared);
     expect(lastCall(mock)).toEqual({
@@ -79,7 +88,7 @@ describe('WalletApi Waystone regtest experiment', () => {
   });
 
   it('verifies a witness with the wallet session', async () => {
-    const verified: WalletWaystoneVerify = { valid: false, error: 'invalid-signature', leafVersion: 192 };
+    const verified: WalletWaystoneVerify = { valid: false, error: 'invalid-signature', leafVersion: 194 };
     const mock = createMockHttpClient(verified);
     const api = new WalletApi(mock);
     api.setSessionToken('wallet-token');
@@ -87,7 +96,7 @@ describe('WalletApi Waystone regtest experiment', () => {
       unsignedTx: '02',
       prevouts: [{ amountSats: 100000, scriptPubKey: '5220' }],
       inputIndex: 0,
-      witness: ['00', '20ac', 'c1'],
+      witness: ['00', '21ac', 'c2'],
     };
 
     await expect(api.waystoneRegtestVerify(request)).resolves.toBe(verified);
@@ -112,6 +121,7 @@ describe('WalletApi Waystone regtest experiment', () => {
       'WaystoneNodeUnavailable',
       'WaystoneAddressMismatch',
       'WaystoneFaucetLimited',
+      'WaystoneFaucetUnavailable',
       'WaystoneDestinationInvalid',
       'WaystoneUtxoLocked',
       'WaystoneInsufficientFunds',
@@ -122,8 +132,12 @@ describe('WalletApi Waystone regtest experiment', () => {
       'WaystoneAddressMissing',
       'WaystoneAmountInvalid',
       'WaystonePrepareNotFound',
+      'WaystoneKeyTypeRetired',
+      'WaystoneStableAddressRequired',
+      'WaystoneStableAddressLocked',
+      'WaystonePrepareStale',
     ];
-    expect(codes).toHaveLength(17);
+    expect(codes).toHaveLength(22);
     const config: WalletConfig = {
       families: { bitcoin: true, spark: false, evm: false },
       features: { [feature]: true },
@@ -134,7 +148,8 @@ describe('WalletApi Waystone regtest experiment', () => {
 });
 
 describe('WalletApi live Waystone regtest path', () => {
-  const keyType: WalletWaystoneKeyType = 'secp521r1';
+  const keyType: WalletWaystoneKeyType = 'secp256k1+secp521r1+shrincs';
+  const publicKey = `43${'ab'.repeat(146)}`;
   const utxo: WalletWaystoneLiveUtxo = {
     txid: 'aa'.repeat(32),
     vout: 0,
@@ -150,23 +165,31 @@ describe('WalletApi live Waystone regtest path', () => {
     height: 101,
     reason: null,
     createdAt: '2026-12-18T00:00:00.000Z',
+    rulesVersion: 2,
   };
   const payment: WalletWaystoneLivePayment = {
     id: 'p1',
     txid: 'cc'.repeat(32),
     status: 'rejected',
+    amountSats: 10000,
+    feeSats: 1670,
     blockHash: null,
     height: null,
+    confirmations: 0,
     reason: 'block-script-verify-flag-failed (Invalid Schnorr signature)',
     createdAt: '2026-12-18T00:00:00.000Z',
+    rulesVersion: 3,
   };
   const account: WalletWaystoneLiveAccount = {
+    rulesVersion: 3,
     address: 'bcrt1z',
     keyType,
     balanceSats: 50000,
     utxos: [utxo],
-    faucet: { remaining: 2, nextAt: null, requests: [faucetEntry] },
+    mode: 'isolated',
+    faucet: { available: true, remaining: 2, nextAt: null, requests: [faucetEntry] },
     payments: [payment],
+    incoming: [],
     node: { status: 'ok', height: 101 },
     explorerUrl: null,
   };
@@ -188,8 +211,8 @@ describe('WalletApi live Waystone regtest path', () => {
   }
 
   it('registers the address', async () => {
-    const request: WalletWaystoneLiveAddressRequest = { keyType, publicKey: 'ab'.repeat(66), address: 'bcrt1z' };
-    const registered: WalletWaystoneLiveAddress = { address: 'bcrt1z', scriptPubKey: '5220', keyType };
+    const request: WalletWaystoneLiveAddressRequest = { rulesVersion: 3, keyType, publicKey, address: 'bcrt1z' };
+    const registered: WalletWaystoneLiveAddress = { rulesVersion: 3, address: 'bcrt1z', scriptPubKey: '5220', keyType };
     await expectSessionCall((api, token) => api.waystoneLiveAddress(request, token), registered, {
       url: 'wallet/waystone/regtest/live/address',
       method: 'POST',
@@ -200,8 +223,9 @@ describe('WalletApi live Waystone regtest path', () => {
 
   it('registers a stable address with stableAddress true and reads its welcome grant', async () => {
     const request: WalletWaystoneLiveAddressRequest = {
-      keyType: 'secp521r1',
-      publicKey: 'ab'.repeat(66),
+      rulesVersion: 3,
+      keyType,
+      publicKey,
       address: 'bcrt1z',
       stableAddress: true,
     };
@@ -215,23 +239,35 @@ describe('WalletApi live Waystone regtest path', () => {
         height: status === 'confirmed' ? 120 : null,
         confirmations: status === 'confirmed' ? 1 : null,
         reason: status === 'failed' ? 'refused' : null,
+        retired: status === 'confirmed',
+        rulesVersion: 3,
       };
       const registered: WalletWaystoneLiveAddress = {
+        rulesVersion: 3,
         address: 'bcrt1z',
         scriptPubKey: '5220',
-        keyType: 'secp521r1',
+        keyType,
         welcomeGrant,
       };
       await expectSessionCall((api, token) => api.waystoneLiveAddress(request, token), registered, {
         url: 'wallet/waystone/regtest/live/address',
         method: 'POST',
-        data: { keyType: 'secp521r1', publicKey: 'ab'.repeat(66), address: 'bcrt1z', stableAddress: true },
+        data: { rulesVersion: 3, keyType, publicKey, address: 'bcrt1z', stableAddress: true },
       });
     }
   });
 
-  it('reads an account with a welcome grant of null', async () => {
-    const withGrant: WalletWaystoneLiveAccount = { ...account, welcomeGrant: null };
+  it('reads an account of the shared network: no faucet, what it received, a welcome grant of null', async () => {
+    const mode: WalletWaystoneLiveMode = 'shared';
+    const kinds: WalletWaystoneLiveIncoming['kind'][] = ['received', 'change', 'welcomeGrant'];
+    const incoming: WalletWaystoneLiveIncoming[] = kinds.map((kind, vout) => ({ ...utxo, vout, kind }));
+    const withGrant: WalletWaystoneLiveAccount = {
+      ...account,
+      mode,
+      faucet: { available: false, remaining: 0, nextAt: null, requests: [] },
+      incoming,
+      welcomeGrant: null,
+    };
     await expectSessionCall((api, token) => api.waystoneLiveAccount(token), withGrant, {
       url: 'wallet/waystone/regtest/live/account',
       method: 'GET',
@@ -239,7 +275,7 @@ describe('WalletApi live Waystone regtest path', () => {
   });
 
   it('asks the faucet without a body', async () => {
-    const queued: WalletWaystoneLiveFaucet = { requestId: 'f2', status: 'queued' };
+    const queued: WalletWaystoneLiveFaucet = { rulesVersion: 3, requestId: 'f2', status: 'queued' };
     await expectSessionCall((api, token) => api.waystoneLiveFaucet(token), queued, {
       url: 'wallet/waystone/regtest/live/faucet',
       method: 'POST',
@@ -256,15 +292,16 @@ describe('WalletApi live Waystone regtest path', () => {
   });
 
   it('prepares a payment', async () => {
-    const request: WalletWaystoneLivePrepareRequest = { destination: 'bcrt1q', amountSats: 10000 };
-    const input: WalletWaystoneLiveInput = { index: 0, leafScript: '4c43a1', controlBlock: 'c3' };
+    const request: WalletWaystoneLivePrepareRequest = { rulesVersion: 3, destination: 'bcrt1z', amountSats: 10000 };
+    const input: WalletWaystoneLiveInput = { index: 0, leafScript: '4c9343', controlBlock: 'c2' };
     const prepared: WalletWaystoneLivePrepare = {
+      rulesVersion: 3,
       prepareId: 'prep-1',
       unsignedTx: '02',
       prevouts: [{ amountSats: 50000, scriptPubKey: '5220' }],
       inputs: [input],
       hashType: 1,
-      keyVersion: 0xa1,
+      keyVersion: 0x43,
       feeSats: 1000,
       changeSats: 39000,
       expiresAt: '2026-12-18T00:05:00.000Z',
@@ -277,17 +314,18 @@ describe('WalletApi live Waystone regtest path', () => {
     expect(WalletApiUrl.waystoneLivePrepare).toBe('wallet/waystone/regtest/live/prepare');
   });
 
-  it('types the variable fee of a triple prepare (key 0xa7), not only 1000', async () => {
-    const request: WalletWaystoneLivePrepareRequest = { destination: 'bcrt1z', amountSats: 3000 };
-    // wallet-api's fee of a one-input triple payment: the signed vsize at 1 sat/vB with the change counted. A literal
+  it('types the variable fee of a prepare, not only 1000', async () => {
+    const request: WalletWaystoneLivePrepareRequest = { rulesVersion: 3, destination: 'bcrt1z', amountSats: 3000 };
+    // wallet-api's fee of a one-input payment: the signed vsize at 1 sat/vB with the change counted. A literal
     // type 1000 would refuse this object at compile time.
     const prepared: WalletWaystoneLivePrepare = {
+      rulesVersion: 3,
       prepareId: 'prep-2',
       unsignedTx: '02',
       prevouts: [{ amountSats: 10000, scriptPubKey: '5220' }],
-      inputs: [{ index: 0, leafScript: '4c93a7', controlBlock: 'c3' }],
+      inputs: [{ index: 0, leafScript: '4c9343', controlBlock: 'c2' }],
       hashType: 1,
-      keyVersion: 0xa7,
+      keyVersion: 0x43,
       feeSats: 1670,
       changeSats: 5330,
       expiresAt: '2026-12-20T00:05:00.000Z',
@@ -303,7 +341,12 @@ describe('WalletApi live Waystone regtest path', () => {
 
   it('submits a signed transaction', async () => {
     const request: WalletWaystoneLiveSubmitRequest = { prepareId: 'prep-1', signedTx: '02' };
-    const submitted: WalletWaystoneLiveSubmit = { paymentId: 'p1', txid: 'cc'.repeat(32), status: 'queued' };
+    const submitted: WalletWaystoneLiveSubmit = {
+      rulesVersion: 3,
+      paymentId: 'p1',
+      txid: 'cc'.repeat(32),
+      status: 'queued',
+    };
     await expectSessionCall((api, token) => api.waystoneLiveSubmit(request, token), submitted, {
       url: 'wallet/waystone/regtest/live/submit',
       method: 'POST',
@@ -319,7 +362,12 @@ describe('WalletApi live Waystone regtest path', () => {
     ];
     for (const confirmation of confirmations) {
       const request: WalletWaystoneLiveSubmitRequest = { prepareId: 'prep-1', signedTx: '02', confirmation };
-      const submitted: WalletWaystoneLiveSubmit = { paymentId: 'p1', txid: 'cc'.repeat(32), status: 'queued' };
+      const submitted: WalletWaystoneLiveSubmit = {
+        rulesVersion: 3,
+        paymentId: 'p1',
+        txid: 'cc'.repeat(32),
+        status: 'queued',
+      };
       await expectSessionCall((api, token) => api.waystoneLiveSubmit(request, token), submitted, {
         url: 'wallet/waystone/regtest/live/submit',
         method: 'POST',

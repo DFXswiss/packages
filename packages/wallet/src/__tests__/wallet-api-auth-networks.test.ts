@@ -236,6 +236,11 @@ describe('WalletApiAuth and the networks of the wallet config', () => {
       ['Spark', ['spark']],
       ['Lightning', ['spark']],
       ['Ethereum', ['ethereum']],
+      ['Base', ['ethereum']],
+      ['Arbitrum', ['ethereum']],
+      ['Optimism', ['ethereum']],
+      ['Polygon', ['ethereum']],
+      ['BinanceSmartChain', ['ethereum']],
       ['Waystone', []],
     ])('with only %s on a regtest ring, registers %j', async (network, chains) => {
       const { api, flow } = setup({ families: ALL, networks: only(network) });
@@ -386,13 +391,12 @@ describe('the Waystone wallets and the networks of the wallet config', () => {
     expect(isWaystoneOffered(undefined)).toBe(false);
   });
 
-  it('builds the live wallet while Waystone is on', () => {
-    const wallet = new WaystoneLiveWallet({
+  it('opens the live wallet while Waystone is on', async () => {
+    const wallet = await WaystoneLiveWallet.open({
       api: {} as never,
       env: 'dev',
       regtestEnvs: ['dev'],
       config: { families: ALL, features, networks: only('Waystone') },
-      keyType: 'secp521r1',
     });
     wallet.dispose();
   });

@@ -3,6 +3,241 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.72](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.71...@dfx.swiss/core@2.0.0-beta.72) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.71](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.70...@dfx.swiss/core@2.0.0-beta.71) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.70](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.69...@dfx.swiss/core@2.0.0-beta.70) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.69](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.68...@dfx.swiss/core@2.0.0-beta.69) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.68](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.67...@dfx.swiss/core@2.0.0-beta.68) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.67](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.66...@dfx.swiss/core@2.0.0-beta.67) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.66](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.65...@dfx.swiss/core@2.0.0-beta.66) (2027-01-02)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.65](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.64...@dfx.swiss/core@2.0.0-beta.65) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.64](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.63...@dfx.swiss/core@2.0.0-beta.64) (2027-01-02)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.63](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.62...@dfx.swiss/core@2.0.0-beta.63) (2027-01-01)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.62](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.61...@dfx.swiss/core@2.0.0-beta.62) (2027-01-01)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.61](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.60...@dfx.swiss/core@2.0.0-beta.61) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.60](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.59...@dfx.swiss/core@2.0.0-beta.60) (2026-12-31)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.59](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.58...@dfx.swiss/core@2.0.0-beta.59) (2026-12-31)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.58](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.57...@dfx.swiss/core@2.0.0-beta.58) (2026-12-31)
+
+### Features
+
+- **core:** add the support issue type SecurityIssue ([fa2228c](https://github.com/DFXswiss/packages/commit/fa2228cdc82e295c375dde61998d684af1b5ec90))
+
+# [2.0.0-beta.57](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.56...@dfx.swiss/core@2.0.0-beta.57) (2026-12-31)
+
+### Features
+
+- **core,wallet:** prove on the device what an OpenCryptoPay recovery takes back ([9700a5c](https://github.com/DFXswiss/packages/commit/9700a5c3760049992acd0c6e57ff7db553e61a02))
+
+# [2.0.0-beta.56](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.55...@dfx.swiss/core@2.0.0-beta.56) (2026-12-31)
+
+### Features
+
+- **core:** add the wallet type WebWallet ([de1c055](https://github.com/DFXswiss/packages/commit/de1c055ae3dcfba7f72fa6d89d4dbecd79367c0d))
+
+# [2.0.0-beta.55](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.54...@dfx.swiss/core@2.0.0-beta.55) (2026-12-31)
+
+**Note:** Version bump only for package @dfx.swiss/core
+
+# [2.0.0-beta.54](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.53...@dfx.swiss/core@2.0.0-beta.54) (2026-12-31)
+
+### Features
+
+- **core:** ask whether a login address is known and add it to exactly one account ([9c04f93](https://github.com/DFXswiss/packages/commit/9c04f93e9edc399fe467a18347c86d1416a634b7))
+
+# [2.0.0-beta.53](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.52...@dfx.swiss/core@2.0.0-beta.53) (2026-12-31)
+
+### Bug Fixes
+
+- **core:** keep statusCode as it was and report the HTTP status beside it ([f8fab39](https://github.com/DFXswiss/packages/commit/f8fab3995591dba1860283b1fdac35134461c84f))
+- **wallet:** refuse Waystone payments without a node and trust the real HTTP status ([cd2d326](https://github.com/DFXswiss/packages/commit/cd2d3265ccfcffb18a57ef2943b01abebcf27bc6))
+
+# [2.0.0-beta.52](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.51...@dfx.swiss/core@2.0.0-beta.52) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.51](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.50...@dfx.swiss/core@2.0.0-beta.51) (2026-12-31)
+
+- feat(core)!: type the live Waystone path of rules generation 3 ([7078a42](https://github.com/DFXswiss/packages/commit/7078a42e467afcee3d28b4e7eaf3525016a30a74))
+
+### BREAKING CHANGES
+
+- WalletWaystoneLiveAddressRequest and WalletWaystoneLivePrepareRequest require rulesVersion 3, and
+  sources of WalletWaystonePrepare names the drafts instead of BIP 360.
+
+# [2.0.0-beta.50](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.49...@dfx.swiss/core@2.0.0-beta.50) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** check the payment of an EVM gate before any request ([4f1a6df](https://github.com/DFXswiss/packages/commit/4f1a6df8d5531d96c7f0766353cd3ef26b9175b1))
+
+# [2.0.0-beta.49](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.48...@dfx.swiss/core@2.0.0-beta.49) (2026-12-31)
+
+### Bug Fixes
+
+- **wallet:** keep the recovery data and the end of an EVM payment ([4ec393d](https://github.com/DFXswiss/packages/commit/4ec393d0c2768c4291fabf29950ed708caf985a3))
+
+# [2.0.0-beta.48](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.47...@dfx.swiss/core@2.0.0-beta.48) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.47](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.46...@dfx.swiss/core@2.0.0-beta.47) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.46](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.45...@dfx.swiss/core@2.0.0-beta.46) (2026-12-31)
+
+### Bug Fixes
+
+- **core:** correct the EVM types of the wallet API against wallet-api ([8b5d5ee](https://github.com/DFXswiss/packages/commit/8b5d5ee56f18a508a3f1e604cc76381a2d5a11c2))
+
+# [2.0.0-beta.45](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.44...@dfx.swiss/core@2.0.0-beta.45) (2026-12-31)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.44](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.43...@dfx.swiss/core@2.0.0-beta.44) (2026-12-31)
+
+### Bug Fixes
+
+- **core,wallet:** sign only with the confirmation the call saw, abort a check given up ([0468142](https://github.com/DFXswiss/packages/commit/0468142df83b98fd702971e10634266db8820ec4))
+
+# [2.0.0-beta.43](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.26...@dfx.swiss/core@2.0.0-beta.43) (2026-12-30)
+
+**Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
+
+# [2.0.0-beta.26](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.25...@dfx.swiss/core@2.0.0-beta.26) (2026-12-30)
+
+### Bug Fixes
+
+- **core,wallet:** give a prepared Bitcoin payment no time limit ([ddbcafa](https://github.com/DFXswiss/packages/commit/ddbcafa139e1ba67d6a1d7ebfc4329915cf8cb22))
+
+### Features
+
+- **core,react,wallet:** ask wallet-api before a signature whether a prepared payment can be sent ([32b32e8](https://github.com/DFXswiss/packages/commit/32b32e83351471518fa893e8c278a3f65eff89d1))
+
+# [2.0.0-beta.25](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.24...@dfx.swiss/core@2.0.0-beta.25) (2026-12-30)
+
+### Features
+
+- **core,react:** the EVM endpoints and networks of wallet-api ([07dc785](https://github.com/DFXswiss/packages/commit/07dc785dec76525075c08da678da2bf888568ce7))
+
+# [2.0.0-beta.24](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.23...@dfx.swiss/core@2.0.0-beta.24) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** keep a Spark request id bound to the payment it was started for ([4433dc4](https://github.com/DFXswiss/packages/commit/4433dc4b94f4d5ef0faba941687490b4f0915e83))
+
+# [2.0.0-beta.23](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.22...@dfx.swiss/core@2.0.0-beta.23) (2026-12-30)
+
+### Bug Fixes
+
+- **core,react,wallet:** refuse contradictory answers of an OpenCryptoPay payment ([9f6a0d4](https://github.com/DFXswiss/packages/commit/9f6a0d4c1f3d206d1575af06e64080906496c54c))
+- **wallet:** check the recovery of an OpenCryptoPay payment as a cancellation ([8dc8421](https://github.com/DFXswiss/packages/commit/8dc842188cd71d144ed1d4f576cf97e46147c6d0))
+
+### Features
+
+- **core,react,wallet:** find an unfinished OpenCryptoPay payment again and refuse a replaceable one ([b790ae9](https://github.com/DFXswiss/packages/commit/b790ae92c150013f105c4862e59dda3002c5036a)), closes [wallet-api#418](https://github.com/wallet-api/issues/418)
+- **core,react,wallet:** pay an OpenCryptoPay link over wallet-api ([917ecc2](https://github.com/DFXswiss/packages/commit/917ecc2bd85704d9288c85baa8ade14fe0bf6c13))
+
+# [2.0.0-beta.22](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.21...@dfx.swiss/core@2.0.0-beta.22) (2026-12-30)
+
+### Bug Fixes
+
+- **core,react,wallet:** keep a Spark payment with the DFX swap it was started for ([7317f08](https://github.com/DFXswiss/packages/commit/7317f082400475b9475b6e2571c8b007a8d2e7a6))
+
+# [2.0.0-beta.21](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.20...@dfx.swiss/core@2.0.0-beta.21) (2026-12-30)
+
+### Features
+
+- **core,react,wallet:** name the DFX swap a payment pays, and read the swap assets ([e5abf81](https://github.com/DFXswiss/packages/commit/e5abf817bc6365ae24bc27f862c3ebda269882f1))
+
+# [2.0.0-beta.20](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.19...@dfx.swiss/core@2.0.0-beta.20) (2026-12-30)
+
+### Features
+
+- **core,react:** add price, price history and position of every wallet asset ([f2c5225](https://github.com/DFXswiss/packages/commit/f2c5225feead16e58bd1498d3e74382ad0f8dfdd))
+- **core,react:** match the asset price types with the routes of wallet-api ([a590aa1](https://github.com/DFXswiss/packages/commit/a590aa1db278011a42be4f450bc47344cb95eb38))
+
+# [2.0.0-beta.19](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.18...@dfx.swiss/core@2.0.0-beta.19) (2026-12-30)
+
+### Bug Fixes
+
+- **core:** say that only parts names the entries of a holding ([040c9ee](https://github.com/DFXswiss/packages/commit/040c9ee4b9cb3a46e1654876d38f03a8ca40f09d))
+
+### Features
+
+- **core,react:** type the portfolio by asset ([f4c4066](https://github.com/DFXswiss/packages/commit/f4c4066df9a25e27bcadc52a297ffea79b7d3bc7))
+
+# [2.0.0-beta.18](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.17...@dfx.swiss/core@2.0.0-beta.18) (2026-12-30)
+
+### Bug Fixes
+
+- **wallet:** keep the record of a Spark send fixed and end no record of another wallet ([fc765ea](https://github.com/DFXswiss/packages/commit/fc765eab828c4e16fa9fc22d6afc237c7deb840d))
+
+### Features
+
+- **react:** cancel a Spark send before the user's yes ([e92ecc6](https://github.com/DFXswiss/packages/commit/e92ecc6b7d6c35007dd15924d6e7eae8dee90196))
+
+# [2.0.0-beta.17](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.16...@dfx.swiss/core@2.0.0-beta.17) (2026-12-30)
+
+### Features
+
+- **wallet:** wait for the next status of a Spark send with a long poll ([#434](https://github.com/DFXswiss/packages/issues/434)) ([32778a4](https://github.com/DFXswiss/packages/commit/32778a4ce94ae8cdba869dc1cbd32f53f5dbf4ab))
+
+# [2.0.0-beta.16](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.15...@dfx.swiss/core@2.0.0-beta.16) (2026-12-30)
+
+### Features
+
+- **core:** add the wallet-api calls and types of a key set of own keys ([eb0bdf6](https://github.com/DFXswiss/packages/commit/eb0bdf6658a97ebd655c746709df6a9d54c639d6))
+
+# [2.0.0-beta.15](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.14...@dfx.swiss/core@2.0.0-beta.15) (2026-12-30)
+
+### Features
+
+- **wallet:** sign, send and receive with a BitBox02 device account ([d20b5fd](https://github.com/DFXswiss/packages/commit/d20b5fd7ff23c4dfed86b71da2516fd1b52ab62c))
+
 # [2.0.0-beta.14](https://github.com/DFXswiss/packages/compare/@dfx.swiss/core@2.0.0-beta.13...@dfx.swiss/core@2.0.0-beta.14) (2026-12-28)
 
 ### Features

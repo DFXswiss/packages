@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Computes the known-answer vectors of WAYSTONE_TRIPLE_V2 (src/__tests__/fixtures/waystone-triple-v2.json) without
-the package: BIP-39 seeds (PBKDF2), HKDF-SHA-512, the reduction of mapHashToField, x-only public keys by plain affine
-arithmetic on secp256k1 and P-521, SHRINCS key generation with the pinned BIP 363 reference, the Waystone v2 leaf,
-its P2MR root (BIP-360 tagged hashes) and the bech32m regtest address.
+the package: BIP-39 seeds (PBKDF2), HKDF-SHA-512, the reduction of mapHashToField, public keys by plain affine
+arithmetic on secp256k1 and P-521, SHRINCS key generation with the pinned BIP 363 reference, and by the Waystone drafts
+the public key of key type 0x43 (the secp521r1 key with its header byte), its single Wayscript leaf, the P2MR root and
+the bech32m regtest address.
 
     python3 -I packages/wallet/scripts/waystone-triple-v2-kat.py <bips checkout at 19e39029>/bip-0363/impl > \
         packages/wallet/src/__tests__/fixtures/waystone-triple-v2.json
@@ -121,8 +122,11 @@ for mnemonic in MNEMONICS:
     p521 = int.from_bytes(okm["secp521r1"], "big") % (P521["n"] - 1) + 1
     shrincs_sk, shrincs_pk = R.shrincs_keygen(okm["shrincs"], bytes([0, 1]))
     k1_x = ec_mul(K1, k1)[0].to_bytes(32, "big")
-    p521_x = ec_mul(P521, p521)[0].to_bytes(66, "big")
-    script = bytes([0x4C, 0x93, 0xA7]) + k1_x + p521_x + shrincs_pk + bytes([0xAC])
+    x, y = ec_mul(P521, p521)
+    # The point encoding of the secp521r1 draft: bit 3 for a point, bit 1 the parity of Y, bit 0 bit 520 of X.
+    p521_pk = bytes([0x08 | (y & 1) << 1 | x >> 520]) + (x % 2**520).to_bytes(65, "big")
+    public_key = bytes([0x43]) + k1_x + p521_pk + shrincs_pk
+    script = bytes([0x4C, len(public_key)]) + public_key + bytes([0xAC])
     root = tagged("TapLeaf", bytes([0xC2, len(script)]) + script)
     vectors.append({
         "mnemonic": mnemonic,
@@ -131,17 +135,18 @@ for mnemonic in MNEMONICS:
         "secp521r1SecretKey": p521.to_bytes(66, "big").hex(),
         "shrincsSeed": okm["shrincs"].hex(),
         "shrincsSecretKey": shrincs_sk.hex(),
-        "publicKey": (k1_x + p521_x + shrincs_pk).hex(),
+        "publicKey": public_key.hex(),
         "leafScript": script.hex(),
         "scriptPubKey": "5220" + root.hex(),
         "address": bech32m("bcrt", 2, root),
     })
 
 print(json.dumps({
-    "comment": "Known-answer vectors of WAYSTONE_TRIPLE_V2 (DEV shared Waystone v2 keys). Computed independently of the "
+    "comment": "Known-answer vectors of WAYSTONE_TRIPLE_V2 (stable Waystone test keys). Computed independently of the "
                "package by packages/wallet/scripts/waystone-triple-v2-kat.py (Python hashlib/hmac, plain curve "
-               "arithmetic, the pinned BIP 363 reference SHRINCS/bips@19e39029 for SHRINCS). Test keys of public BIP-39 "
-               "test mnemonics only. Never change these values: a new version comes beside them.",
+               "arithmetic, the pinned BIP 363 reference bitcoin/bips@19e39029 for SHRINCS). Test keys of public BIP-39 "
+               "test mnemonics only. Never change a secret: a new version of the derivation comes beside this one. "
+               "publicKey, leafScript, scriptPubKey and address follow the encodings of the Waystone drafts.",
     "version": "waystone-triple/v2",
     "hkdfSalt": SALT.decode(),
     "hkdfInfo": {key: value.decode() for key, value in INFO.items()},

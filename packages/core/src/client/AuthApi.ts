@@ -1,4 +1,5 @@
 import {
+  AddressStatus,
   AuthUrl,
   AuthWalletType,
   SignMessage,
@@ -28,6 +29,14 @@ export interface AuthenticateParams {
   recommendationCode?: string;
   /** The signed sign-in challenge from `getSignInfo`, unchanged; sent only when given. */
   challenge?: string;
+}
+
+/** The account of a sign-in, only for `authenticate`: see there. */
+export interface AuthenticateAccount {
+  /** Adds the address to exactly this account, or fails. */
+  accountId?: number;
+  /** The session to send instead of the client's own; with `accountId` a session of that account. */
+  token?: string;
 }
 
 interface SignUpRequest {
@@ -81,13 +90,36 @@ export class AuthApi {
   }
 
   /**
+   * Whether the API knows the address; `signature` is the one over `message` of `getSignInfo`, not over its challenge,
+   * and `key` the public key where the chain needs it. It leaves the session out and opens none, so a wallet can ask
+   * before it signs in.
+   */
+  async addressStatus(address: string, signature: string, key?: string): Promise<AddressStatus> {
+    return this.http.request<AddressStatus>({
+      url: AuthUrl.addressStatus,
+      method: 'POST',
+      data: { address, signature, key },
+      token: false,
+    });
+  }
+
+  /**
    * Authenticate with address + signature. Tries combined auth first,
    * retries without token on 409 (account already exists on different chain).
+   *
+   * With `accountId` or `token` it sends exactly one request, for that account and with that session: a repeat without
+   * the session would open a separate account. A refusal reaches the caller unchanged (`ApiException` with its `code`).
+   * An empty string as `token` counts as given: that one request then sends no session.
    */
-  async authenticate(params: AuthenticateParams): Promise<SignIn> {
+  async authenticate(params: AuthenticateParams & AuthenticateAccount): Promise<SignIn> {
+    const { accountId, token } = params;
     const data = this.buildSignUpParams(params);
 
     const config = { url: AuthUrl.auth, method: 'POST' as const, data };
+
+    if (accountId !== undefined || token !== undefined) {
+      return this.http.request<SignIn>({ ...config, data: { ...data, accountId }, token });
+    }
 
     try {
       return await this.http.request<SignIn>(config);

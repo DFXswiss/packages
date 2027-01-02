@@ -19,6 +19,7 @@ import type { PreparedBitcoinCancel, PreparedBitcoinSend } from '../session/bitc
 import type { SignedBitcoinTransaction } from '../signing/bitcoin-psbt';
 import { base64UrlDecode, base64UrlEncode, concatBytes } from '../util/bytes';
 import { FakeWalletServer } from './helpers/fake-wallet-server';
+import { once } from './helpers/once';
 
 // The confirmation of an e-mail account (owner decision of 2026-12-15; wallet-api#176, README "Transaction
 // confirmation", "E-mail accounts"): the e-mail session begins the confirmation like a passkey session, checks the
@@ -129,16 +130,16 @@ async function gateOver(answer: Record<string, unknown>) {
       txid: TXID,
       ...answer,
     })),
-  } as unknown as WalletApi;
+  };
   const askPassword = jest.fn(async () => PASSWORD);
   const gate = emailPasswordConfirmer({
-    api,
+    api: api as unknown as WalletApi,
     wallet: signIn.wallet,
     token: signIn.token,
     askPassword,
     argon2id: fastArgon(),
   });
-  return { gate, askPassword };
+  return { gate, askPassword, api };
 }
 
 describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer)', () => {
@@ -248,6 +249,46 @@ describe('the e-mail gate of a payment (EmailPasswordWallet.transactionConfirmer
       await expect(gate(PAYMENT)).resolves.toMatchObject({ challengeId: 'c' });
       expect(askPassword).toHaveBeenCalledWith(PAYMENT);
     }
+  });
+
+  it('reads the begin once: the key parameters it checked are the ones it derives with', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const answer = { kind: 'password', keyParameters };
+    const { gate, api } = await gateOver(answer);
+    const expected = await gate(PAYMENT);
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(once(await api.bitcoinConfirmBegin()));
+    await expect(gate(PAYMENT)).resolves.toEqual(expected);
+  });
+
+  it('does not read a field of the begin it does not use, also one whose getter throws', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const { gate, api } = await gateOver({ kind: 'password', keyParameters });
+    const get = () => {
+      throw new TypeError('secret');
+    };
+    const answer = Object.defineProperty(await api.bitcoinConfirmBegin(), 'expiresAt', { get, enumerable: true });
+    api.bitcoinConfirmBegin.mockResolvedValueOnce(answer);
+    await expect(gate(PAYMENT)).resolves.toMatchObject({ challengeId: 'c' });
+  });
+
+  it('reads the payment once, and shows its three fields alone', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const { gate, askPassword } = await gateOver({ keyParameters });
+    await expect(gate(once({ ...PAYMENT, other: 'field' }))).resolves.toMatchObject({ challengeId: 'c' });
+    expect(askPassword.mock.calls).toEqual([[PAYMENT]]);
+  });
+
+  it('checks and shows the payment it was asked for, whatever is changed while it waits', async () => {
+    const keyParameters = { kdf: FLOOR_KDF, algorithm: 'Ed25519', keyInfo: 'dfx-wallet-email-confirm-v1' };
+    const { gate, askPassword, api } = await gateOver({ keyParameters });
+    const answer = await api.bitcoinConfirmBegin();
+    const payment = { ...PAYMENT };
+    api.bitcoinConfirmBegin.mockImplementationOnce(async () => {
+      Object.assign(payment, { prepareId: 'another', txid: 'cd'.repeat(32) });
+      return answer;
+    });
+    await expect(gate(payment)).resolves.toMatchObject({ challengeId: 'c' });
+    expect(askPassword).toHaveBeenCalledWith(PAYMENT);
   });
 
   it('refuses Argon2id parameters below the floor in the key parameters and signs nothing', async () => {

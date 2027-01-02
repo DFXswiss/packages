@@ -6,9 +6,17 @@ import type {
 } from '@dfx.swiss/core';
 import { isWalletFeatureDisabled } from '@dfx.swiss/core';
 import type { Argon2idFunction } from '../encrypted-secret/passphrase';
+import { ConfirmableEvmPayment, EvmTransactionConfirmer, readConfirmablePayment } from '../evm/evm-confirmation';
+import { readFields } from '../evm/evm-fields';
 import type { PasswordWallet } from '../password-wallet/password-wallet';
 import type { ConfirmableBitcoinPayment, TransactionConfirmer } from '../session/bitcoin-send';
-import { checkConfirmationChallenge } from '../session/wallet-api-auth';
+import { confirmBeginAnswer } from '../session/bitcoin-send-input';
+import {
+  checkConfirmationChallenge,
+  checkEvmConfirmationChallenge,
+  evmConfirmBeginAnswer,
+  otherConfirmationKind,
+} from '../session/wallet-api-auth';
 import {
   checkSparkSendConfirmationChallenge,
   SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS,
@@ -97,12 +105,48 @@ export function emailPasswordConfirmer(input: {
   askPassword: EmailPasswordPrompt<ConfirmableBitcoinPayment>;
   argon2id?: Argon2idFunction;
 }): TransactionConfirmer<WalletEmailTransactionConfirmation> {
-  return async (payment): Promise<WalletEmailTransactionConfirmation> => {
-    const options = await input.api.bitcoinConfirmBegin(payment.blockchain, payment.prepareId, input.token);
+  return async (given): Promise<WalletEmailTransactionConfirmation> => {
+    // Each field read once, before anything is asked: the payment that is begun is the one that is checked and shown,
+    // whatever becomes of the caller's object meanwhile.
+    const { blockchain, prepareId, txid } = given;
+    const payment = { blockchain, prepareId, txid };
+    const { api, wallet, token, askPassword, argon2id } = input;
+    const options = confirmBeginAnswer(await api.bitcoinConfirmBegin(blockchain, prepareId, token));
     const challenge = checkConfirmationChallenge(options, payment, 'password');
     const { kdf } = emailKeyParameters(options);
-    const password = await checkedPassword(input.wallet, input.askPassword, payment);
-    const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id: input.argon2id });
+    const password = await checkedPassword(wallet, askPassword, payment);
+    const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id });
+    return { challengeId: options.challengeId, signature };
+  };
+}
+
+const EVM_INPUT = ['api', 'wallet', 'token', 'askPassword', 'argon2id'] as const;
+
+/**
+ * The gate of `EvmSend` (`confirmTransaction`) for an e-mail session, in place of
+ * `WalletApiAuth.evmTransactionConfirmation`: the same steps and refusals as {@link emailPasswordConfirmer}, with a
+ * challenge that is bound to the signing hash this device computed (`evmConfirmationDigest`). The begin's answer must name
+ * the `kind` `password`: one without a `kind` is refused like one of another. An input or a payment that cannot be read
+ * is `evm-unreadable-input`, and a payment with a field that is no text `evm-invalid-intent`, before anything is asked.
+ */
+export function emailEvmConfirmer(input: {
+  api: WalletApi;
+  wallet: PasswordWallet;
+  token: string;
+  askPassword: EmailPasswordPrompt<ConfirmableEvmPayment>;
+  argon2id?: Argon2idFunction;
+}): EvmTransactionConfirmer<WalletEmailTransactionConfirmation> {
+  return async (given): Promise<WalletEmailTransactionConfirmation> => {
+    const payment = readConfirmablePayment(given);
+    const { network, prepareId } = payment;
+    const { api, wallet, token, askPassword, argon2id } = readFields(input, EVM_INPUT) as unknown as typeof input;
+    const options = evmConfirmBeginAnswer(await api.evmConfirmBegin(network, prepareId, token));
+    if (options.kind !== 'password') throw otherConfirmationKind('password');
+    const challenge = checkEvmConfirmationChallenge(options, payment);
+    const { kdf } = emailKeyParameters(options);
+    // Called on the caller's object: a method of a class keeps its `this`.
+    const password = await checkedPassword(wallet, (subject) => askPassword.call(input, subject), payment);
+    const signature = await signEmailConfirmation({ password, kdf, challenge, argon2id });
     return { challengeId: options.challengeId, signature };
   };
 }

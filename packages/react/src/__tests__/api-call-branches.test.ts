@@ -214,6 +214,30 @@ describe('useApi responses', () => {
     );
     await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({ min: undefined, max: undefined });
 
+    // DestinationUnsupported keeps the reason why an EVM text cannot be paid; only text.
+    for (const [reason, kept] of [
+      ['nameNotSupported', 'nameNotSupported'],
+      [7, undefined],
+    ]) {
+      mockFetch.mockResolvedValueOnce(
+        response({ ok: false, status: 400, json: async () => ({ statusCode: 400, message: 'x', reason }) }),
+      );
+      const refused = { reason: kept, openCryptoPayId: undefined };
+      await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject(refused);
+    }
+    // PaymentUnresolved keeps the OpenCryptoPay payment that is still being sent.
+    mockFetch.mockResolvedValueOnce(
+      response({
+        ok: false,
+        status: 409,
+        json: async () => ({ statusCode: 409, message: 'x', code: 'PaymentUnresolved', openCryptoPayId: 'ocp-1' }),
+      }),
+    );
+    await expect(api.call({ url: 'a', method: 'GET' })).rejects.toMatchObject({
+      openCryptoPayId: 'ocp-1',
+      reason: undefined,
+    });
+
     // PaymentSpedUp (feature bitcoinSpeedUp of wallet-api) keeps the speed-up that is in a block instead; only text.
     mockFetch.mockResolvedValueOnce(
       response({
@@ -261,11 +285,46 @@ describe('useApi responses', () => {
     });
     expect(mockSetAuthToken).not.toHaveBeenCalled();
   });
+
+  it.each<[string, number, unknown, true | undefined]>([
+    ['a gateway answers 502 with the body of a refusal', 502, 400, true],
+    ['a refusal names a server error', 400, 502, true],
+    ['the body names the status as text', 400, '400', true],
+    ['the body names null', 400, null, true],
+    ['the body names the same status', 400, 400, undefined],
+    ['the body names none', 400, undefined, undefined],
+  ])(
+    'keeps the status of the body, and beside it the one of the answer, when %s',
+    async (_l, status, named, conflict) => {
+      const json = async () => ({ statusCode: named, message: 'x', code: 'X' });
+      mockFetch.mockResolvedValueOnce(response({ ok: false, status, json }));
+      await expect(useApi().call({ url: 'a', method: 'POST' })).rejects.toMatchObject({
+        statusCode: named ?? status,
+        httpStatus: status,
+        code: 'X',
+        statusConflict: conflict,
+      });
+    },
+  );
 });
 
 describe('useApi 401 handling', () => {
   const unauthorized = () =>
     response({ ok: false, status: 401, json: async () => ({ statusCode: 401, message: 'Unauthorized' }) });
+
+  it('sends nothing again and keeps the session after a 401 whose body names a 502', async () => {
+    const refreshed = token({ account: 1, exp: 2 });
+    for (const current of [token({ account: 1, exp: 1 }), refreshed]) {
+      mockFetch.mockClear();
+      mockGetAuthToken.mockReturnValueOnce(token({ account: 1, exp: 1 })).mockReturnValue(current);
+      const json = async () => ({ statusCode: 502, message: 'x' });
+      mockFetch.mockResolvedValueOnce(response({ ok: false, status: 401, json }));
+      const error = { statusCode: 502, httpStatus: 401 };
+      await expect(useApi().call({ url: 'a', method: 'POST', data: { a: 1 } })).rejects.toMatchObject(error);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockSetAuthToken).not.toHaveBeenCalled();
+    }
+  });
 
   it('leaves the session alone when the call skips auth handling', async () => {
     mockFetch.mockResolvedValueOnce(unauthorized());

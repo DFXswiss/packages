@@ -10,11 +10,11 @@ jest.mock('../hooks/api.hook', () => ({
   useApi: () => ({ call: mockCall }),
 }));
 
-import { AccountMergeReason, AccountMergeStatus, AuthWalletType } from '../definitions/auth';
+import { AccountMergeReason, AccountMergeStatus } from '../definitions/auth';
 import { TfaLevel } from '../definitions/kyc';
 // Through the package root, as a consumer uses it (CONTRIBUTING, "Adding or changing an API call").
-import { useAuth } from '../index';
-import type { AccountMergePreview, InviteConfig, KeyPairChallenge, SignMessage } from '../index';
+import { AuthWalletType, useAuth } from '../index';
+import type { AccountMergePreview, AddressStatus, InviteConfig, KeyPairChallenge, SignMessage } from '../index';
 
 describe('useAuth', () => {
   beforeEach(() => {
@@ -211,6 +211,78 @@ describe('useAuth', () => {
     expect(mockCall).toHaveBeenCalledTimes(1);
   });
 
+  it('asks whether an address is known without an authentication token', async () => {
+    const status: AddressStatus = { known: false };
+    mockCall.mockResolvedValue(status);
+
+    await expect(useAuth().addressStatus('0x123', '0xabc')).resolves.toEqual(status);
+    await expect(useAuth().addressStatus('0x123', '0xabc', 'key')).resolves.toEqual(status);
+    expect(mockCall.mock.calls).toEqual([
+      [{ url: 'auth/addressStatus', method: 'POST', data: { address: '0x123', signature: '0xabc' }, token: false }],
+      [
+        {
+          url: 'auth/addressStatus',
+          method: 'POST',
+          data: { address: '0x123', signature: '0xabc', key: 'key' },
+          token: false,
+        },
+      ],
+    ]);
+  });
+
+  // The trailing parameters of authenticate, from the challenge on.
+  const authenticateFor = (accountId?: number, token?: string) =>
+    useAuth().authenticate(
+      '0x123',
+      '0xabc',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'the challenge',
+      accountId,
+      token,
+    );
+
+  it('adds the address to the given account with the given session', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    await expect(authenticateFor(7, 'account-token')).resolves.toEqual({ accessToken: 'access-token' });
+    expect(mockCall).toHaveBeenCalledTimes(1);
+    expect(mockCall).toHaveBeenCalledWith({
+      url: 'auth',
+      method: 'POST',
+      data: { address: '0x123', signature: '0xabc', challenge: 'the challenge', accountId: 7 },
+      token: 'account-token',
+      skipAuthHandling: true,
+    });
+  });
+
+  it.each([
+    ['an account and its session', 7, 'account-token'],
+    ['an account and the open session', 7, undefined],
+    ['another session alone', undefined, 'account-token'],
+  ])('sends a sign-in for %s only once, also on 409', async (_, accountId, token) => {
+    const error = { statusCode: 409, code: 'ADDRESS_LINKED_TO_OTHER_ACCOUNT' };
+    mockCall.mockRejectedValue(error);
+
+    await expect(authenticateFor(accountId, token)).rejects.toBe(error);
+    expect(mockCall).toHaveBeenCalledTimes(1);
+    expect(mockCall.mock.calls[0][0]).toMatchObject({ token, skipAuthHandling: true });
+    expect(mockCall.mock.calls[0][0].data.accountId).toBe(accountId);
+  });
+
+  it('names no account in a sign-in without one', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    await authenticateFor();
+    expect(mockCall.mock.calls[0][0]).not.toHaveProperty('token');
+    expect(mockCall.mock.calls[0][0].data).not.toHaveProperty('accountId');
+  });
+
   it('signs in with the wallet type', async () => {
     mockCall.mockResolvedValue({ accessToken: 'access-token' });
 
@@ -231,6 +303,15 @@ describe('useAuth', () => {
         language: undefined,
       },
     });
+  });
+
+  it('authenticates with the wallet type of the web wallet', async () => {
+    mockCall.mockResolvedValue({ accessToken: 'access-token' });
+
+    const auth = useAuth();
+
+    await auth.authenticate('0x123', '0xabc', undefined, undefined, undefined, undefined, AuthWalletType.WEB_WALLET);
+    expect(mockCall.mock.calls[0][0].data.walletType).toBe('WebWallet');
   });
 
   it('signs up with a non-numeric wallet as wallet name', async () => {

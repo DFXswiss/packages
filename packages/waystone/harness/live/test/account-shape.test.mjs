@@ -1,15 +1,24 @@
-// node:test of lib/account-shape.mjs: the contract v2 account shape and the polling helper.
+// node:test of lib/account-shape.mjs: the account shape of rules generation 3 and the polling helper.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { accountProblems, ACCOUNT_SHAPE, KEY_TYPES, shapeProblems, waitFor } from '../lib/account-shape.mjs';
+import {
+  accountProblems,
+  ACCOUNT_SHAPE,
+  KEY_TYPE,
+  RULES_VERSION,
+  shapeProblems,
+  waitFor,
+} from '../lib/account-shape.mjs';
 
 const H = (c) => c.repeat(64);
 const account = () => ({
+  rulesVersion: 3,
   address: 'bcrt1zexample',
-  keyType: 'secp521r1',
+  keyType: 'secp256k1+secp521r1+shrincs',
   balanceSats: 4_999_989_000,
   utxos: [{ txid: H('a'), vout: 1, amountSats: 4_999_989_000, height: 330, confirmations: 2 }],
   faucet: {
+    available: true,
     remaining: 1,
     nextAt: null,
     requests: [
@@ -21,6 +30,7 @@ const account = () => ({
         height: 228,
         reason: null,
         createdAt: '2026-12-18T03:00:00.000Z',
+        rulesVersion: 2,
       },
     ],
   },
@@ -29,17 +39,24 @@ const account = () => ({
       id: '0193002d-0000-7000-8000-000000000043',
       txid: H('d'),
       status: 'rejected',
+      amountSats: 10_000,
+      feeSats: 1670,
+      confirmations: 0,
       blockHash: null,
       height: null,
-      reason: 'block-script-verify-flag-failed (Invalid Schnorr signature)',
+      reason: 'block-script-verify-flag-failed (Invalid SHRINCS component signature)',
       createdAt: '2026-12-18T03:01:00Z',
+      rulesVersion: 3,
     },
   ],
+  incoming: [],
+  welcomeGrant: null,
   node: { status: 'ok', height: 331 },
   explorerUrl: 'http://127.0.0.1:4080/',
+  mode: 'isolated',
 });
 
-test('a contract v2 account has no problem; an empty one neither', () => {
+test('an account of the isolated mode has no problem; an empty one neither', () => {
   assert.deepEqual(accountProblems(account()), []);
   const empty = {
     ...account(),
@@ -50,16 +67,19 @@ test('a contract v2 account has no problem; an empty one neither', () => {
     payments: [],
     explorerUrl: null,
   };
-  empty.faucet = { remaining: 2, nextAt: null, requests: [] };
+  empty.faucet = { available: true, remaining: 2, nextAt: null, requests: [] };
   empty.node = { status: 'unavailable', height: null };
   assert.deepEqual(accountProblems(empty), []);
-  assert.deepEqual(KEY_TYPES, ['secp521r1', 'secp256k1+secp521r1']);
+  assert.equal(KEY_TYPE, 'secp256k1+secp521r1+shrincs');
+  assert.equal(RULES_VERSION, 3);
   assert.ok(Object.isFrozen(ACCOUNT_SHAPE));
 });
 
 test('every drift is named with its path', () => {
   const drifted = account();
   delete drifted.keyType;
+  drifted.rulesVersion = 2;
+  drifted.incoming = [{}];
   drifted.extra = 1;
   drifted.balanceSats = '5';
   drifted.utxos[0].vout = -1;
@@ -69,12 +89,14 @@ test('every drift is named with its path', () => {
   drifted.node = null;
   drifted.explorerUrl = 'http://example.com/';
   assert.deepEqual(accountProblems(drifted), [
+    'rulesVersion: unexpected 2',
     'keyType: missing',
     'balanceSats: unexpected "5"',
     'utxos[0].vout: unexpected -1',
     'faucet.requests[0].status: unexpected "done"',
     'faucet.extra: not in the contract',
     'payments: not an array',
+    'incoming: unexpected [{}]',
     'node: not an object',
     'explorerUrl: unexpected "http://example.com/"',
     'extra: not in the contract',

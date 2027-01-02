@@ -66,6 +66,15 @@ function lnurlSend(
   };
 }
 
+/** The answer of `POST send` before the send is prepared: it names what was posted. */
+const requested = (row: WalletSparkSend): WalletSparkSend => ({
+  ...row,
+  status: 'requested',
+  package: null,
+  signContext: null,
+  target: null,
+});
+
 type Harness = Awaited<ReturnType<typeof startSession>>;
 
 /**
@@ -94,13 +103,15 @@ async function sendLookup(
   options: {
     lookup?: ReturnType<typeof lnurlLookup>;
     row?: WalletSparkSend;
+    /** What a read answers once the send is prepared; `POST send` then answers `row` as still requested. */
+    read?: WalletSparkSend;
     decide?: (prepared: unknown, approval: WalletPaymentApproval) => boolean | 'renew' | Promise<boolean | 'renew'>;
     request?: Record<string, unknown>;
     session?: Partial<SparkDeviceSessionOptions>;
     /** The key ring of the session; default the known-answer wallet. */
     keys?: KeyRing;
     /** Scripts further answers of wallet-api before the send starts. */
-    script?: (api: Harness['api']) => void;
+    script?: (api: Harness['api'], session: Harness['session']) => void;
     /** Runs while wallet-api creates the send, before the user is asked. */
     onCreate?: () => void;
     /** wallet-api's answer to the confirmation of a leaf swap. */
@@ -115,11 +126,15 @@ async function sendLookup(
   const row = options.row ?? lnurlSend();
   harness.api.sparkCreateSend.mockImplementation(async () => {
     options.onCreate?.();
-    return row;
+    return options.read ? requested(row) : row;
   });
+  if (options.read) harness.api.sparkSend.mockResolvedValue(options.read);
   harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
-  if (options.confirmed) harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
-  options.script?.(harness.api);
+  if (options.confirmed) {
+    harness.api.sparkConfirmSend.mockResolvedValue(options.confirmed);
+    harness.api.sparkSend.mockResolvedValue(options.confirmed);
+  }
+  options.script?.(harness.api, harness.session);
   const confirm = jest.fn(options.decide ?? (() => true));
   const state: { error?: unknown; result?: unknown } = {};
   void harness.session
@@ -248,8 +263,8 @@ describe('a dishonest server prepares another send than the checked one: refused
       lnurlSend(lnurlInvoice(), { lnurl: { lookupId: 'another-lookup', offer: lnurlOffer() } }),
     ],
     ['a send without its lookup', lnurlSend(lnurlInvoice(), { lnurl: null })],
-  ])('%s', async (_name, row) => {
-    const { harness, confirm, state } = await sendLookup({ row });
+  ])('%s', async (_name, read) => {
+    const { harness, confirm, state } = await sendLookup({ read });
     expect(mismatch(state.error)).toBe('lnurl-send');
     expect(confirm).not.toHaveBeenCalled();
     expect(harness.signerCalls()).toEqual([]);
@@ -286,7 +301,7 @@ describe('a send of a scanned link that needs a leaf swap first', () => {
     expect(shown.confirm.mock.calls[0][0]).toMatchObject({ swapSats: 8000, lnurl: { lookupId: LOOKUP_ID } });
     expect(codeOf(shown.state.error)).toBe('spark-send-declined');
     await shown.harness.session.disconnect();
-    const lied = await sendLookup({ row: waiting({ lnurl: { lookupId: 'another', offer: lnurlOffer() } }) });
+    const lied = await sendLookup({ read: waiting({ lnurl: { lookupId: 'another', offer: lnurlOffer() } }) });
     expect(mismatch(lied.state.error)).toBe('lnurl-send');
     expect(lied.confirm).not.toHaveBeenCalled();
     expect(lied.harness.api.sparkConfirmSend).not.toHaveBeenCalled();
@@ -464,6 +479,23 @@ describe('the direct check (D1)', () => {
     expect(order).toEqual(['yes', 'asked']);
     expect(genuine.harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
     await genuine.harness.session.disconnect();
+  });
+
+  it("confirms and refuses nothing when the session stops inside the app's get", async () => {
+    const get = honestDfx();
+    const { harness, state } = await sendLookup({
+      session: { lnurlDirectCheck: { get } },
+      script: (_api, session) =>
+        get.mockImplementation(async () => {
+          void session.disconnect();
+          return { pr: lnurlInvoice() };
+        }),
+    });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(codeOf(state.error)).toBe('spark-session-not-running');
+    expect(harness.api.sparkConfirmSend).not.toHaveBeenCalled();
+    expect(harness.api.sparkRefuseSend).not.toHaveBeenCalled();
+    unsigned(harness);
   });
 
   it('refuses without a scanned text it can read, and asks nothing', async () => {
@@ -798,11 +830,12 @@ describe('the direct check (D1) during the confirmation', () => {
       [FORGED, 0],
     ] as const) {
       const run = controlled();
+      const stored = deferred<WalletSparkSend>();
       const { harness, confirm, state } = await sendLookup({
         ...swap,
         session: run.session,
         decide: click,
-        script: (api) => api.sparkSend.mockResolvedValue(lnurlSend()),
+        script: (api) => api.sparkSend.mockReturnValue(stored.promise),
       });
       run.prompts[0].resolve(ASSERTION);
       await flush();
@@ -812,7 +845,7 @@ describe('the direct check (D1) during the confirmation', () => {
       expect(harness.api.sparkConfirmSend).toHaveBeenCalledTimes(1);
       expect(run.get).toHaveBeenCalledTimes(1);
       // The sync service stored the package: the answer before the swap does not count for it.
-      await jest.advanceTimersByTimeAsync(1_000);
+      stored.resolve(lnurlSend());
       await flush();
       expect(run.get).toHaveBeenCalledTimes(2);
       expect(signed(harness)).toBe(0);
@@ -1020,6 +1053,8 @@ describe('a send of an invoice the device fetched itself (D2)', () => {
     options: {
       lnurlInvoice?: SparkWalletLnurlInvoice;
       row?: WalletSparkSend;
+      /** What a read answers once the send is prepared; `POST send` then answers it honestly, still requested. */
+      read?: WalletSparkSend;
       decide?: () => boolean;
       request?: Record<string, unknown>;
       get?: jest.Mock;
@@ -1027,7 +1062,10 @@ describe('a send of an invoice the device fetched itself (D2)', () => {
   ) {
     const get = options.get ?? jest.fn();
     const harness = await startSession({ session: { lnurlDirectCheck: { get } } });
-    harness.api.sparkCreateSend.mockResolvedValue(options.row ?? invoiceSend());
+    harness.api.sparkCreateSend.mockResolvedValue(
+      options.read ? requested(invoiceSend()) : (options.row ?? invoiceSend()),
+    );
+    if (options.read) harness.api.sparkSend.mockResolvedValue(options.read);
     harness.api.sparkSignSend.mockReturnValue(new Promise(() => undefined));
     const confirm = jest.fn(options.decide ?? (() => true));
     const state: { error?: unknown } = {};
@@ -1092,8 +1130,8 @@ describe('a send of an invoice the device fetched itself (D2)', () => {
     ],
   ])(
     'a dishonest server substitutes the invoice at prepare (%s): refused before the user is asked',
-    async (_name, row) => {
-      const { harness, confirm, state } = await sendInvoice({ row });
+    async (_name, read) => {
+      const { harness, confirm, state } = await sendInvoice({ read });
       expect(mismatch(state.error)).toBe('lnurl-send');
       expect(confirm).not.toHaveBeenCalled();
       unsigned(harness);

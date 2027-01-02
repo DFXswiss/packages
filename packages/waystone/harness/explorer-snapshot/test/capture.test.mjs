@@ -76,12 +76,12 @@ test('sanitize keeps only the fields of the page', () => {
 test('highlightsFromEvidence finds txids and block hashes at any depth', () => {
   const evidence = {
     cases: {
-      a: { txid: ids.demo, blockHash: ids.b2, payment: { txid: ids.live }, note: null, list: [1, 'x'] },
+      a: { txid: ids.spend, blockHash: ids.b2, payment: { txid: ids.live }, note: null, list: [1, 'x'] },
       b: { txid: 'not a txid', blockHash: 7 },
-      c: { txid: ids.demo },
+      c: { txid: ids.spend },
     },
   };
-  assert.deepEqual(highlightsFromEvidence(evidence), { txids: [ids.demo, ids.live], blocks: [ids.b2] });
+  assert.deepEqual(highlightsFromEvidence(evidence), { txids: [ids.spend, ids.live], blocks: [ids.b2] });
   assert.deepEqual(highlightsFromEvidence(null), { txids: [], blocks: [] });
 });
 
@@ -100,7 +100,7 @@ test('capture pages through the blocks and their transactions and fetches the na
     data.blocks.map((b) => b.height),
     [2, 1, 0],
   );
-  assert.deepEqual(data.blockTxids[ids.b2], [ids.cb2, ids.demo]);
+  assert.deepEqual(data.blockTxids[ids.b2], [ids.cb2, ids.spend]);
   assert.equal(data.txs[ids.live].status.confirmed, false);
   assert.ok(api.calls.includes('/api/blocks/0'));
   assert.ok(api.calls.includes(`/api/tx/${ids.live}`));
@@ -189,7 +189,7 @@ test('parseArgs', () => {
 test('main captures through fetch, writes data.json and index.html and refuses a remote base', async () => {
   const out = mkdtempSync(join(tmpdir(), 'waystone-snapshot-'));
   const evidence = join(out, 'live.json');
-  writeFileSync(evidence, JSON.stringify({ cases: { p: { txid: ids.demo, blockHash: ids.b2 } } }));
+  writeFileSync(evidence, JSON.stringify({ cases: { p: { txid: ids.spend, blockHash: ids.b2 } } }));
   const api = explorerApi();
   const requested = [];
   const fetchImpl = async (url, init) => {
@@ -202,7 +202,7 @@ test('main captures through fetch, writes data.json and index.html and refuses a
     now: () => 'NOW',
     log: (l) => lines.push(l),
   });
-  assert.deepEqual(data.highlights, { txids: [ids.demo], blocks: [ids.b2] });
+  assert.deepEqual(data.highlights, { txids: [ids.spend], blocks: [ids.b2] });
   assert.ok(requested.every(([url, redirect]) => url.startsWith('http://127.0.0.1:4080/api/') && redirect === 'error'));
   assert.deepEqual(lines, ['captured 3 blocks and 4 transactions (tip 2)']);
   const html = readFileSync(join(out, 'index.html'), 'utf8');

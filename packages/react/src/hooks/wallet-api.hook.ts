@@ -5,6 +5,9 @@ import {
   WalletAddressWalletRequest,
   WalletApiPrices,
   WalletApiUrl,
+  WalletAssetPosition,
+  WalletAssetPrice,
+  WalletAssetPriceHistory,
   WalletAssetRegistry,
   WalletEncryptedSecret,
   WalletList,
@@ -25,6 +28,7 @@ import {
   WalletSettings,
   WalletSettingsUpdate,
   normalizeWalletSettings,
+  knownWalletSwapAssets,
   walletSettingsBody,
   WalletWaystoneLiveAccount,
   WalletWaystoneLiveAddress,
@@ -41,6 +45,8 @@ import {
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
+  WalletDeviceChallenge,
+  WalletDeviceProofRequest,
   WalletXpubCandidates,
   WalletXpubCandidatesRequest,
   walletReceiptQuery,
@@ -57,6 +63,9 @@ import {
   WalletUltraAccountRequest,
   WalletUltraCombineRequest,
   WalletUltraCombineResponse,
+  WalletUltraDescriptorChallenge,
+  WalletUltraDescriptorChallengeRequest,
+  WalletUltraDescriptorDeleteRequest,
   WalletUltraDescriptorRequest,
   WalletUltraDescriptorResponse,
   WalletUltraPrepare,
@@ -77,6 +86,7 @@ import {
   WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinDevicePrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletBtcPricePoint,
@@ -84,6 +94,17 @@ import {
   WalletConfig,
   WalletCredential,
   WalletEncryptedSlot,
+  WalletAssetValue,
+  WalletEvmAccount,
+  WalletEvmConfirmationBeginResponse,
+  WalletEvmFees,
+  WalletEvmNetworkId,
+  WalletEvmPayment,
+  WalletEvmPrepareRequest,
+  WalletEvmSpeedUpRequest,
+  WalletEvmSubmitRequest,
+  WalletEvmTransactionPage,
+  WalletEvmTransactionsQuery,
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletImportedSeed,
@@ -95,8 +116,18 @@ import {
   WalletDestination,
   WalletDestinationRequest,
   WalletSparkSend,
+  WalletSwapAssets,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
+  WalletOpenCryptoPayCreateRequest,
+  WalletOpenCryptoPayPayment,
+  WalletOpenCryptoPayPrepare,
+  WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverPrepare,
+  WalletOpenCryptoPayRecoverRequest,
+  WalletOpenCryptoPaySelectRequest,
+  WalletOpenCryptoPaySubmitRequest,
+  WalletOpenCryptoPaySubmitResponse,
   WalletUpsertAddressRequest,
 } from '../definitions/wallet-api';
 import { CallConfig, ResponseType, useApi } from './api.hook';
@@ -119,6 +150,28 @@ export interface WalletApiInterface {
     currency: WalletFiatCurrency,
     blockchain?: WalletBitcoinBlockchain,
   ) => Promise<WalletBtcValue>;
+  /**
+   * Value of `amount` (smallest unit) of any asset of the registry (`GET wallet/prices/value`, public, switch
+   * `fiatValues`); rejects with `AssetWithoutPrice` for an asset without a price source.
+   */
+  getAssetValue: (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) => Promise<WalletAssetValue>;
+  /**
+   * Current price of one asset in CHF, EUR and USD (`GET wallet/assets/:asset/price`, public). An unknown price is null
+   * with its `reason`, never 0.
+   */
+  getAssetPrice: (asset: string) => Promise<WalletAssetPrice>;
+  /** Price series of one asset and its change, at most 120 points (`GET …/:asset/price/history`, public). */
+  getAssetPriceHistory: (
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+  ) => Promise<WalletAssetPriceHistory>;
+  /** The account's balance of one asset over all networks, with its value (`GET wallet/assets/:asset/position`). */
+  getAssetPosition: (
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+  ) => Promise<WalletAssetPosition>;
   getCredentials: () => Promise<WalletCredential[]>;
   /** Signs out (`POST wallet/logout`): wallet-api ends the session of the token; other sessions stay open. */
   logout: () => Promise<void>;
@@ -143,17 +196,22 @@ export interface WalletApiInterface {
   /** Server-side coin selection; verify and sign the PSBT on the device (`@dfx.swiss/wallet` `BitcoinSend`). */
   prepareBitcoinSend: (
     blockchain: WalletBitcoinBlockchain,
-    request: WalletBitcoinPrepareRequest,
+    request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest,
   ) => Promise<WalletBitcoinPrepare>;
   submitBitcoinSend: (
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinSubmitRequest,
   ) => Promise<WalletBitcoinSubmitResponse>;
   /**
-   * Releases a prepared payment that will not be submitted: its coins are free for the next prepare at once. 404
-   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
+   * Releases a prepared payment that will not be submitted; a later submit of it is refused. 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted` (never released), 503 `SpendLockBusy` (try again).
    */
   cancelBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
+  /**
+   * Asks whether a prepared payment can be sent now (`POST prepare/:prepareId/check`), before it is signed. 410
+   * `PrepareExpired` with `reason` and 404 `PrepareNotFound`: prepare again. A 404 that is no `walletApiRefusal` comes from
+   * an older wallet-api without the route and says nothing about the payment.
+   */
+  checkBitcoinSend: (blockchain: WalletBitcoinBlockchain, prepareId: string) => Promise<void>;
   /**
    * Begins the passkey confirmation of one prepared payment (`POST prepare/:prepareId/confirm/begin`, feature
    * `transactionPasskeyConfirmation`; 403 `WalletFeatureDisabled` while it is off). Check the answer and run the
@@ -193,6 +251,37 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletBitcoinDescriptorRequest,
   ) => Promise<WalletBitcoinDescriptorResponse>;
+  /**
+   * The EVM networks (family `evm`; 403 `WalletFamilyDisabled` or `WalletNetworkDisabled` while off): address, balances
+   * and payments of the account (`GET wallet/evm/:network/account`). 409 `AddressNotRegistered`.
+   */
+  getEvmAccount: (network: WalletEvmNetworkId) => Promise<WalletEvmAccount>;
+  /** The movements of the address, newest first (`GET …/transactions`); the next page with `cursor`. */
+  getEvmTransactions: (
+    network: WalletEvmNetworkId,
+    query?: WalletEvmTransactionsQuery,
+  ) => Promise<WalletEvmTransactionPage>;
+  getEvmFees: (network: WalletEvmNetworkId) => Promise<WalletEvmFees>;
+  /**
+   * Prepares a payment (`POST …/prepare`): read it with `getEvmPayment` until it is no longer `estimating`, then check
+   * and sign it on the device with `@dfx.swiss/wallet`.
+   */
+  prepareEvmSend: (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) => Promise<WalletEvmPayment>;
+  /** One version of a payment, at any time (`GET …/payments/:prepareId`). */
+  getEvmPayment: (network: WalletEvmNetworkId, prepareId: string) => Promise<WalletEvmPayment>;
+  /** Releases a prepared payment that will not be submitted. 409 `PrepareAlreadySubmitted` (never released). */
+  cancelEvmSend: (network: WalletEvmNetworkId, prepareId: string) => Promise<void>;
+  /** Begins the confirmation of one prepared payment (feature `transactionPasskeyConfirmation`). */
+  beginEvmConfirmation: (network: WalletEvmNetworkId, prepareId: string) => Promise<WalletEvmConfirmationBeginResponse>;
+  submitEvmSend: (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) => Promise<WalletEvmPayment>;
+  /** Prepares a version of a sent payment with higher fees; sign and submit it like any other. */
+  prepareEvmSpeedUp: (
+    network: WalletEvmNetworkId,
+    prepareId: string,
+    request: WalletEvmSpeedUpRequest,
+  ) => Promise<WalletEvmPayment>;
+  /** Prepares the replacement that cancels a sent payment; sign and submit it like any other. */
+  prepareEvmCancel: (network: WalletEvmNetworkId, prepareId: string) => Promise<WalletEvmPayment>;
   /** The account's imported seeds: ciphertexts made on the device, opened only there. */
   getImportedSeeds: () => Promise<WalletImportedSeedList>;
   createImportedSeed: (request: WalletImportedSeedRequest) => Promise<WalletImportedSeed>;
@@ -204,6 +293,11 @@ export interface WalletApiInterface {
    * it rejects with code `WalletFeatureDisabled` (`isWalletFeatureDisabled`) while `assetList` is off.
    */
   getAssets: () => Promise<WalletAssetRegistry>;
+  /**
+   * What can be swapped through DFX (`GET wallet/swap/assets`, public, switch `dfxSwap`), as far as this client knows
+   * how to pay and to receive it (`knownWalletSwapAssets`).
+   */
+  getSwapAssets: () => Promise<WalletSwapAssets>;
   /** Balances and values of every wallet of the account (`GET wallet/portfolio`, switch `portfolioHistory`). */
   getPortfolio: (currency: WalletFiatCurrency) => Promise<WalletPortfolio>;
   /** The pre-computed value history, at most 120 points (`GET wallet/portfolio/history`). */
@@ -247,6 +341,10 @@ export interface WalletApiInterface {
    * `walletNames`) and answers the wallet. 400 `WalletNameInvalid`, 404 `WalletNotFound`, 409 `WalletNameNotSupported`.
    */
   renameWallet: (id: string, request: WalletNameRequest) => Promise<WalletListEntry>;
+  /** The message the key of an xpub wallet signs to bind the wallet to the account; 429 `ProofRateLimited`. */
+  getWalletDeviceChallenge: (id: string) => Promise<WalletDeviceChallenge>;
+  /** Binds an xpub wallet with the signed message; the account can then send from it. 400 `ProofInvalid`. */
+  bindWalletDevice: (id: string, request: WalletDeviceProofRequest) => Promise<WalletListEntry>;
   /**
    * The settings of the account: display currency, expert mode and network mode (`GET wallet/settings`, switch
    * `walletSettings`; an older wallet-api's answer gets the defaults of `normalizeWalletSettings`).
@@ -259,9 +357,9 @@ export interface WalletApiInterface {
   saveWalletSettings: (update: WalletSettingsUpdate) => Promise<WalletSettings>;
   /** The P2MR output and unsigned synthetic spend of the regtest Waystone experiment (switch `waystoneRegtest`). */
   waystoneRegtestPrepare: (request: WalletWaystonePrepareRequest) => Promise<WalletWaystonePrepare>;
-  /** wallet-api's own BIP-360 check of one P2MR witness of the regtest Waystone experiment. */
+  /** wallet-api's own check, by the Waystone drafts, of one P2MR witness of the regtest Waystone experiment. */
   waystoneRegtestVerify: (request: WalletWaystoneVerifyRequest) => Promise<WalletWaystoneVerify>;
-  /** Registers the P2MR address of a disposable demo key on the live Waystone regtest path. */
+  /** Registers the device's P2MR address on the live Waystone regtest path. */
   waystoneLiveAddress: (request: WalletWaystoneLiveAddressRequest) => Promise<WalletWaystoneLiveAddress>;
   /** Asks wallet-api's regtest faucet for coins to the registered address; answers the queued request. */
   waystoneLiveFaucet: () => Promise<WalletWaystoneLiveFaucet>;
@@ -290,6 +388,16 @@ export interface WalletApiInterface {
     blockchain: WalletBitcoinBlockchain,
     request: WalletUltraDescriptorRequest,
   ) => Promise<WalletUltraDescriptorResponse>;
+  /** The message the keys of a key set sign to bind it to the account; 429 `ProofRateLimited`. */
+  getUltraDescriptorChallenge: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorChallengeRequest,
+  ) => Promise<WalletUltraDescriptorChallenge>;
+  /** Removes a key set from the account; 409 `WalletPaymentPending` while a payment of it is prepared or queued. */
+  deleteUltraDescriptor: (
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorDeleteRequest,
+  ) => Promise<void>;
   getUltraAccount: (
     blockchain: WalletBitcoinBlockchain,
     request?: WalletUltraAccountRequest,
@@ -332,6 +440,37 @@ export interface WalletApiInterface {
   createLnurlLookup: (request: WalletLnurlCreateLookupRequest) => Promise<WalletLnurlLookup>;
   getLnurlLookup: (id: string, waitSeconds?: number) => Promise<WalletLnurlLookup>;
   renewLnurlLookup: (id: string) => Promise<WalletLnurlLookup>;
+  /**
+   * The payments of an OpenCryptoPay link (`/wallet/open-crypto-pay/payments`, switch `openCryptoPay`): starts one of a
+   * scanned link, reads it (`waitSeconds` waits for a change), renews its quote, chooses its method.
+   */
+  createOpenCryptoPayPayment: (request: WalletOpenCryptoPayCreateRequest) => Promise<WalletOpenCryptoPayPayment>;
+  getOpenCryptoPayPayment: (id: string, waitSeconds?: number) => Promise<WalletOpenCryptoPayPayment>;
+  renewOpenCryptoPayPayment: (id: string) => Promise<WalletOpenCryptoPayPayment>;
+  selectOpenCryptoPayMethod: (
+    id: string,
+    request: WalletOpenCryptoPaySelectRequest,
+  ) => Promise<WalletOpenCryptoPayPayment>;
+  /**
+   * The Bitcoin transaction of such a payment and the one that takes its coins back. Verify and sign them with
+   * `@dfx.swiss/wallet` (`BitcoinSend` over `openCryptoPaySendApi` or `openCryptoPayRecoveryApi` does both and submits).
+   */
+  prepareOpenCryptoPayPayment: (
+    id: string,
+    request: WalletOpenCryptoPayPrepareRequest,
+  ) => Promise<WalletOpenCryptoPayPrepare>;
+  submitOpenCryptoPayPayment: (
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+  ) => Promise<WalletOpenCryptoPaySubmitResponse>;
+  prepareOpenCryptoPayRecovery: (
+    id: string,
+    request: WalletOpenCryptoPayRecoverRequest,
+  ) => Promise<WalletOpenCryptoPayRecoverPrepare>;
+  submitOpenCryptoPayRecovery: (
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+  ) => Promise<WalletOpenCryptoPaySubmitResponse>;
 }
 
 /**
@@ -374,6 +513,27 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     (sats: number | bigint | string, currency: WalletFiatCurrency, blockchain?: WalletBitcoinBlockchain) =>
       publicCall<WalletBtcValue>({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' }),
     [publicCall],
+  );
+
+  // Async, so that a refused asset key (`walletSegment`) rejects instead of throwing while a screen renders.
+  const getAssetPrice = useCallback(
+    async (asset: string) => publicCall<WalletAssetPrice>({ url: WalletApiUrl.assetPrice(asset), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getAssetPriceHistory = useCallback(
+    async (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      publicCall<WalletAssetPriceHistory>({
+        url: WalletApiUrl.assetPriceHistory(asset, currency, period),
+        method: 'GET',
+      }),
+    [publicCall],
+  );
+
+  const getAssetPosition = useCallback(
+    async (asset: string, currency: WalletFiatCurrency, period: WalletHistoryPeriod) =>
+      sessionCall<WalletAssetPosition>({ url: WalletApiUrl.assetPosition(asset, currency, period), method: 'GET' }),
+    [sessionCall],
   );
 
   const getCredentials = useCallback(
@@ -426,7 +586,7 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   );
 
   const prepareBitcoinSend = useCallback(
-    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest) =>
+    (blockchain: WalletBitcoinBlockchain, request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest) =>
       sessionCall<WalletBitcoinPrepare>({
         url: WalletApiUrl.bitcoinPrepare(blockchain),
         method: 'POST',
@@ -448,6 +608,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const cancelBitcoinSend = useCallback(
     (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
       sessionCall<void>({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const checkBitcoinSend = useCallback(
+    (blockchain: WalletBitcoinBlockchain, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId), method: 'POST' }),
     [sessionCall],
   );
 
@@ -499,6 +665,82 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  // Async, like every EVM function below: whatever building the URL throws (a refused path segment of
+  // `walletSegment`, an amount whose conversion to text throws) rejects instead of throwing while a screen renders,
+  // as the methods of `WalletApi` do.
+  const getAssetValue = useCallback(
+    async (assetId: string, amount: bigint | string, currency: WalletFiatCurrency) =>
+      publicCall<WalletAssetValue>({ url: WalletApiUrl.assetValue(assetId, String(amount), currency), method: 'GET' }),
+    [publicCall],
+  );
+
+  const getEvmAccount = useCallback(
+    async (network: WalletEvmNetworkId) =>
+      sessionCall<WalletEvmAccount>({ url: WalletApiUrl.evmAccount(network), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const getEvmTransactions = useCallback(
+    async (network: WalletEvmNetworkId, query?: WalletEvmTransactionsQuery) =>
+      sessionCall<WalletEvmTransactionPage>({ url: WalletApiUrl.evmTransactions(network, query), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const getEvmFees = useCallback(
+    async (network: WalletEvmNetworkId) =>
+      sessionCall<WalletEvmFees>({ url: WalletApiUrl.evmFees(network), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const prepareEvmSend = useCallback(
+    async (network: WalletEvmNetworkId, request: WalletEvmPrepareRequest) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPrepare(network), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getEvmPayment = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPayment(network, prepareId), method: 'GET' }),
+    [sessionCall],
+  );
+
+  const cancelEvmSend = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<void>({ url: WalletApiUrl.evmCancelPrepare(network, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const beginEvmConfirmation = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<WalletEvmConfirmationBeginResponse>({
+        url: WalletApiUrl.evmConfirmBegin(network, prepareId),
+        method: 'POST',
+      }),
+    [sessionCall],
+  );
+
+  const submitEvmSend = useCallback(
+    async (network: WalletEvmNetworkId, request: WalletEvmSubmitRequest) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmSubmit(network), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const prepareEvmSpeedUp = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string, request: WalletEvmSpeedUpRequest) =>
+      sessionCall<WalletEvmPayment>({
+        url: WalletApiUrl.evmPrepareSpeedUp(network, prepareId),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareEvmCancel = useCallback(
+    async (network: WalletEvmNetworkId, prepareId: string) =>
+      sessionCall<WalletEvmPayment>({ url: WalletApiUrl.evmPrepareCancel(network, prepareId), method: 'POST' }),
+    [sessionCall],
+  );
+
   const getImportedSeeds = useCallback(
     () => sessionCall<WalletImportedSeedList>({ url: WalletApiUrl.importedSeeds, method: 'GET' }),
     [sessionCall],
@@ -529,6 +771,12 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
 
   const getAssets = useCallback(
     () => publicCall<WalletAssetRegistry>({ url: WalletApiUrl.assets, method: 'GET' }),
+    [publicCall],
+  );
+
+  const getSwapAssets = useCallback(
+    async () =>
+      knownWalletSwapAssets(await publicCall<WalletSwapAssets>({ url: WalletApiUrl.swapAssets, method: 'GET' })),
     [publicCall],
   );
 
@@ -647,6 +895,17 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   const renameWallet = useCallback(
     (id: string, request: WalletNameRequest) =>
       sessionCall<WalletListEntry>({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
+  const getWalletDeviceChallenge = useCallback(
+    (id: string) => sessionCall<WalletDeviceChallenge>({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const bindWalletDevice = useCallback(
+    (id: string, request: WalletDeviceProofRequest) =>
+      sessionCall<WalletListEntry>({ url: WalletApiUrl.walletDevice(id), method: 'POST', data: request }),
     [sessionCall],
   );
 
@@ -771,6 +1030,22 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const getUltraDescriptorChallenge = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorChallengeRequest) =>
+      sessionCall<WalletUltraDescriptorChallenge>({
+        url: WalletApiUrl.ultraDescriptorChallenge(blockchain),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const deleteUltraDescriptor = useCallback(
+    (blockchain: WalletBitcoinBlockchain, request: WalletUltraDescriptorDeleteRequest) =>
+      sessionCall<void>({ url: WalletApiUrl.ultraDescriptorDelete(blockchain), method: 'POST', data: request }),
+    [sessionCall],
+  );
+
   const getUltraAccount = useCallback(
     (blockchain: WalletBitcoinBlockchain, request: WalletUltraAccountRequest = {}) =>
       sessionCall<WalletUltraAccount>({ url: WalletApiUrl.ultraAccount(blockchain), method: 'POST', data: request }),
@@ -831,6 +1106,81 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     [sessionCall],
   );
 
+  const createOpenCryptoPayPayment = useCallback(
+    (request: WalletOpenCryptoPayCreateRequest) =>
+      sessionCall<WalletOpenCryptoPayPayment>({
+        url: WalletApiUrl.openCryptoPayPayments,
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const getOpenCryptoPayPayment = useCallback(
+    (id: string, waitSeconds?: number) =>
+      sessionCall<WalletOpenCryptoPayPayment>({
+        url: WalletApiUrl.openCryptoPayPayment(id, waitSeconds),
+        method: 'GET',
+      }),
+    [sessionCall],
+  );
+
+  const renewOpenCryptoPayPayment = useCallback(
+    (id: string) =>
+      sessionCall<WalletOpenCryptoPayPayment>({ url: WalletApiUrl.openCryptoPayRenew(id), method: 'POST' }),
+    [sessionCall],
+  );
+
+  const selectOpenCryptoPayMethod = useCallback(
+    (id: string, request: WalletOpenCryptoPaySelectRequest) =>
+      sessionCall<WalletOpenCryptoPayPayment>({
+        url: WalletApiUrl.openCryptoPaySelect(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareOpenCryptoPayPayment = useCallback(
+    (id: string, request: WalletOpenCryptoPayPrepareRequest) =>
+      sessionCall<WalletOpenCryptoPayPrepare>({
+        url: WalletApiUrl.openCryptoPayPrepare(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitOpenCryptoPayPayment = useCallback(
+    (id: string, request: WalletOpenCryptoPaySubmitRequest) =>
+      sessionCall<WalletOpenCryptoPaySubmitResponse>({
+        url: WalletApiUrl.openCryptoPaySubmit(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const prepareOpenCryptoPayRecovery = useCallback(
+    (id: string, request: WalletOpenCryptoPayRecoverRequest) =>
+      sessionCall<WalletOpenCryptoPayRecoverPrepare>({
+        url: WalletApiUrl.openCryptoPayRecoverPrepare(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
+  const submitOpenCryptoPayRecovery = useCallback(
+    (id: string, request: WalletOpenCryptoPaySubmitRequest) =>
+      sessionCall<WalletOpenCryptoPaySubmitResponse>({
+        url: WalletApiUrl.openCryptoPayRecoverSubmit(id),
+        method: 'POST',
+        data: request,
+      }),
+    [sessionCall],
+  );
+
   const getSparkLightningAddress = useCallback(
     () => sessionCall<WalletSparkLightningAddress>({ url: WalletApiUrl.sparkLightningAddress, method: 'GET' }),
     [sessionCall],
@@ -839,6 +1189,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
   return useMemo(
     () => ({
       renameWallet,
+      getWalletDeviceChallenge,
+      bindWalletDevice,
       getWalletSettings,
       saveWalletSettings,
       waystoneRegtestPrepare,
@@ -853,6 +1205,14 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       createLnurlLookup,
       getLnurlLookup,
       renewLnurlLookup,
+      createOpenCryptoPayPayment,
+      getOpenCryptoPayPayment,
+      renewOpenCryptoPayPayment,
+      selectOpenCryptoPayMethod,
+      prepareOpenCryptoPayPayment,
+      submitOpenCryptoPayPayment,
+      prepareOpenCryptoPayRecovery,
+      submitOpenCryptoPayRecovery,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -862,12 +1222,15 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getCoinTrackingExport,
       getFiatBalances,
       registerUltraDescriptor,
+      getUltraDescriptorChallenge,
+      deleteUltraDescriptor,
       getUltraAccount,
       prepareUltraSend,
       combineUltraSignatures,
       submitUltraSend,
       getSparkLightningAddress,
       getAssets,
+      getSwapAssets,
       getPortfolio,
       getPortfolioHistory,
       getBitcoinTransactionReceipt,
@@ -889,6 +1252,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getPrices,
       getBtcPriceHistory,
       getBtcValue,
+      getAssetPrice,
+      getAssetPriceHistory,
+      getAssetPosition,
       getCredentials,
       logout,
       getSessionReloadSecret,
@@ -900,11 +1266,23 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      checkBitcoinSend,
       beginBitcoinConfirmation,
       prepareBitcoinCancel,
       prepareBitcoinSpeedUp,
       prepareBitcoinChildPaysForParent,
       registerBitcoinDescriptor,
+      getAssetValue,
+      getEvmAccount,
+      getEvmTransactions,
+      getEvmFees,
+      prepareEvmSend,
+      getEvmPayment,
+      cancelEvmSend,
+      beginEvmConfirmation,
+      submitEvmSend,
+      prepareEvmSpeedUp,
+      prepareEvmCancel,
       getImportedSeeds,
       createImportedSeed,
       addImportedSeedSlot,
@@ -913,6 +1291,8 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
     }),
     [
       renameWallet,
+      getWalletDeviceChallenge,
+      bindWalletDevice,
       getWalletSettings,
       saveWalletSettings,
       waystoneRegtestPrepare,
@@ -927,6 +1307,14 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       createLnurlLookup,
       getLnurlLookup,
       renewLnurlLookup,
+      createOpenCryptoPayPayment,
+      getOpenCryptoPayPayment,
+      renewOpenCryptoPayPayment,
+      selectOpenCryptoPayMethod,
+      prepareOpenCryptoPayPayment,
+      submitOpenCryptoPayPayment,
+      prepareOpenCryptoPayRecovery,
+      submitOpenCryptoPayRecovery,
       getDfxLink,
       saveDfxLink,
       deleteDfxLink,
@@ -936,12 +1324,15 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getCoinTrackingExport,
       getFiatBalances,
       registerUltraDescriptor,
+      getUltraDescriptorChallenge,
+      deleteUltraDescriptor,
       getUltraAccount,
       prepareUltraSend,
       combineUltraSignatures,
       submitUltraSend,
       getSparkLightningAddress,
       getAssets,
+      getSwapAssets,
       getPortfolio,
       getPortfolioHistory,
       getBitcoinTransactionReceipt,
@@ -963,6 +1354,9 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       getPrices,
       getBtcPriceHistory,
       getBtcValue,
+      getAssetPrice,
+      getAssetPriceHistory,
+      getAssetPosition,
       getCredentials,
       logout,
       getSessionReloadSecret,
@@ -974,11 +1368,23 @@ export function useWalletApi(sessionToken?: string): WalletApiInterface {
       prepareBitcoinSend,
       submitBitcoinSend,
       cancelBitcoinSend,
+      checkBitcoinSend,
       beginBitcoinConfirmation,
       prepareBitcoinCancel,
       prepareBitcoinSpeedUp,
       prepareBitcoinChildPaysForParent,
       registerBitcoinDescriptor,
+      getAssetValue,
+      getEvmAccount,
+      getEvmTransactions,
+      getEvmFees,
+      prepareEvmSend,
+      getEvmPayment,
+      cancelEvmSend,
+      beginEvmConfirmation,
+      submitEvmSend,
+      prepareEvmSpeedUp,
+      prepareEvmCancel,
       getImportedSeeds,
       createImportedSeed,
       addImportedSeedSlot,

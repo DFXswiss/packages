@@ -1,8 +1,8 @@
 {
   "private": false,
   "name": "@dfx.swiss/waystone",
-  "version": "0.2.0-beta.4",
-  "description": "BIP-360 P2MR construction, spend signing and verification, and an experimental offline Waystone signing demo (regtest experiments only)",
+  "version": "1.0.0-beta.2",
+  "description": "The Waystone BIP drafts in TypeScript: P2MR outputs and spends, Wayscript, secp521r1 Schnorr signatures and SHRINCS (drafts, not active on any Bitcoin network)",
   "license": "MIT",
   "repository": {
     "type": "git",

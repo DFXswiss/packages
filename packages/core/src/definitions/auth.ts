@@ -1,5 +1,6 @@
 export const AuthUrl = {
   signMessage: 'auth/signMessage',
+  addressStatus: 'auth/addressStatus',
   challenge: 'auth/challenge',
   auth: 'auth',
   signIn: 'auth/signIn',
@@ -48,6 +49,12 @@ export interface SignMessage {
   challenge?: string;
   /** Expiry of `challenge` (ISO date); request a new one after it. */
   challengeExpiryDate?: string;
+}
+
+/** Whether the API knows a login address, told only to whoever proves the address with its signature. */
+export interface AddressStatus {
+  /** False: a sign-in without an account would open a new one for the address. */
+  known: boolean;
 }
 
 export interface CompanyChallenge {
@@ -115,4 +122,5 @@ export enum AuthWalletType {
   ALBY = 'Alby',
   WALLET_CONNECT = 'WalletConnect',
   DFX_TARO = 'DfxTaro',
+  WEB_WALLET = 'WebWallet',
 }

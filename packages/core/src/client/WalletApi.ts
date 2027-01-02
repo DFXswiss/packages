@@ -3,6 +3,9 @@ import {
   WalletAddress,
   WalletAddressWalletRequest,
   WalletApiUrl,
+  WalletAssetPosition,
+  WalletAssetPrice,
+  WalletAssetPriceHistory,
   WalletAssetRegistry,
   WalletEncryptedSecret,
   WalletEmailLoginRequest,
@@ -27,10 +30,13 @@ import {
   WalletSettings,
   WalletSettingsUpdate,
   normalizeWalletSettings,
+  knownWalletSwapAssets,
   walletSettingsBody,
   WalletSlotRequest,
   WalletXpubWalletRequest,
   WalletDescriptorWalletRequest,
+  WalletDeviceChallenge,
+  WalletDeviceProofRequest,
   WalletXpubCandidates,
   WalletXpubCandidatesRequest,
   walletReceiptQuery,
@@ -47,6 +53,9 @@ import {
   WalletUltraAccountRequest,
   WalletUltraCombineRequest,
   WalletUltraCombineResponse,
+  WalletUltraDescriptorChallenge,
+  WalletUltraDescriptorChallengeRequest,
+  WalletUltraDescriptorDeleteRequest,
   WalletUltraDescriptorRequest,
   WalletUltraDescriptorResponse,
   WalletUltraPrepare,
@@ -69,6 +78,7 @@ import {
   WalletBitcoinSpeedUpRequest,
   WalletBitcoinPrepare,
   WalletBitcoinPrepareRequest,
+  WalletBitcoinDevicePrepareRequest,
   WalletBitcoinSubmitRequest,
   WalletBitcoinSubmitResponse,
   WalletTransactionConfirmationBeginResponse,
@@ -81,7 +91,18 @@ import {
   WalletDiagnostic,
   WalletDiagnosticResponse,
   WalletEncryptedSlot,
+  WalletAssetValue,
+  WalletEvmAccount,
+  WalletEvmConfirmationBeginResponse,
+  WalletEvmFees,
+  WalletEvmNetworkId,
+  WalletEvmPayment,
+  WalletEvmPrepareRequest,
   WalletEvmRpcRequest,
+  WalletEvmSpeedUpRequest,
+  WalletEvmSubmitRequest,
+  WalletEvmTransactionPage,
+  WalletEvmTransactionsQuery,
   WalletFiatCurrency,
   WalletHistoryPeriod,
   WalletImportedSeed,
@@ -99,6 +120,15 @@ import {
   WalletSparkCreateSendRequest,
   WalletLnurlCreateLookupRequest,
   WalletLnurlLookup,
+  WalletOpenCryptoPayCreateRequest,
+  WalletOpenCryptoPayPayment,
+  WalletOpenCryptoPayPrepare,
+  WalletOpenCryptoPayPrepareRequest,
+  WalletOpenCryptoPayRecoverPrepare,
+  WalletOpenCryptoPayRecoverRequest,
+  WalletOpenCryptoPaySelectRequest,
+  WalletOpenCryptoPaySubmitRequest,
+  WalletOpenCryptoPaySubmitResponse,
   WalletSparkIdentityChallenge,
   WalletSparkIdentityChallengeRequest,
   WalletSparkLightningAddress,
@@ -109,12 +139,14 @@ import {
   WalletSparkSend,
   WalletSparkSendConfirmRequest,
   WalletSparkSendConfirmationBeginResponse,
+  WalletSparkSendQuery,
   WalletSparkSendSignatureRequest,
   WalletSparkSends,
   WalletSparkSendsQuery,
   WalletSparkSignRequests,
   WalletSparkStartSessionRequest,
   WalletSparkState,
+  WalletSwapAssets,
   WalletUpsertAddressRequest,
   WalletWaystoneLiveAccount,
   WalletWaystoneLiveAddress,
@@ -253,6 +285,39 @@ export class WalletApi {
     return this.publicCall({ url: WalletApiUrl.btcValue(String(sats), currency, blockchain), method: 'GET' });
   }
 
+  /**
+   * Value of `amount` (a whole number in the smallest unit) of any asset of the registry in `currency`; public. The value
+   * of one whole coin turns a typed fiat amount into an amount. wallet-api feature `fiatValues` (403
+   * `WalletFeatureDisabled` while it is off); 404 `AssetNotFound`, 422 `AssetWithoutPrice`, 503 `PricesNotSynced`.
+   */
+  async assetValue(assetId: string, amount: bigint | string, currency: WalletFiatCurrency): Promise<WalletAssetValue> {
+    return this.publicCall({ url: WalletApiUrl.assetValue(assetId, String(amount), currency), method: 'GET' });
+  }
+
+  /** Current price of one asset in CHF, EUR and USD; public. An unknown price is null with its `reason`, never 0. */
+  async assetPrice(asset: string): Promise<WalletAssetPrice> {
+    return this.publicCall({ url: WalletApiUrl.assetPrice(asset), method: 'GET' });
+  }
+
+  /** Price series of one asset over `period` in `currency` (at most 120 points) with its change; public. */
+  async assetPriceHistory(
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+  ): Promise<WalletAssetPriceHistory> {
+    return this.publicCall({ url: WalletApiUrl.assetPriceHistory(asset, currency, period), method: 'GET' });
+  }
+
+  /** The account's balance of one asset over all networks, its value and the change of the price over `period`. */
+  async assetPosition(
+    asset: string,
+    currency: WalletFiatCurrency,
+    period: WalletHistoryPeriod,
+    token?: string,
+  ): Promise<WalletAssetPosition> {
+    return this.sessionCall({ url: WalletApiUrl.assetPosition(asset, currency, period), method: 'GET' }, token);
+  }
+
   async ensAddress<T = unknown>(name: string): Promise<T> {
     return this.publicCall({ url: `${WalletApiUrl.ensAddress}${Utils.buildQuery({ name })}`, method: 'GET' });
   }
@@ -288,6 +353,7 @@ export class WalletApi {
     });
   }
 
+  /** Outdated: wallet-api has removed its JSON-RPC route and answers 404; `evmAccount` and the others take its place. */
   async evmRpc<T = unknown>(
     chainId: number | string,
     request: WalletEvmRpcRequest | WalletEvmRpcRequest[],
@@ -311,7 +377,7 @@ export class WalletApi {
 
   async bitcoinPrepare(
     blockchain: WalletBitcoinBlockchain,
-    request: WalletBitcoinPrepareRequest,
+    request: WalletBitcoinPrepareRequest | WalletBitcoinDevicePrepareRequest,
     token?: string,
   ): Promise<WalletBitcoinPrepare> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinPrepare(blockchain), method: 'POST', data: request }, token);
@@ -319,10 +385,11 @@ export class WalletApi {
 
   /**
    * Submits a signed payment, cancellation or speed-up under its `prepareId` (`POST submit`). 410 `PrepareExpired`
-   * when the prepare expired or was released, and on every kind of submit also when an input is an unconfirmed output
-   * of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued, broadcast or in a
-   * block): nothing was sent, start a new payment. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose
-   * speed-up is in a block instead.
+   * when the prepared payment can no longer be sent, with the `reason` (`WalletPrepareExpiredReason`): it was released,
+   * a newer prepare ended it, a coin of it is spent, or, on every kind of submit, an input is an unconfirmed output of a version of a payment that is out of date (a newer speed-up or cancellation of it is queued,
+   * broadcast or in a block). Nothing was sent, start a new payment. Never because time passed (an older wallet-api
+   * also answers it 10 minutes after the prepare). 404 `PrepareNotFound` when wallet-api does not hold the prepare any
+   * more. 409 `PaymentSpedUp` (with `replacedBy`) for a payment whose speed-up is in a block instead.
    */
   async bitcoinSubmit(
     blockchain: WalletBitcoinBlockchain,
@@ -333,12 +400,30 @@ export class WalletApi {
   }
 
   /**
-   * Releases a prepared payment that will not be submitted (`POST prepare/:prepareId/cancel`, 204): its coins are free
-   * for the next prepare at once. Repeating it answers the same; 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted`,
-   * 503 `SpendLockBusy` (try again).
+   * Releases a prepared payment that will not be submitted (`POST prepare/:prepareId/cancel`, 204): a later submit
+   * of it is 410 `PrepareExpired` with the `reason` `released`. Repeating it answers the same; 404
+   * `PrepareNotFound`, 409 `PrepareAlreadySubmitted`, 503 `SpendLockBusy` (try again).
    */
   async bitcoinCancelPrepare(blockchain: WalletBitcoinBlockchain, prepareId: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.bitcoinCancelPrepare(blockchain, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Asks whether a prepared payment of any kind can be sent now (`POST prepare/:prepareId/check`, 204), before a device
+   * signs it. It changes nothing; `bitcoinSubmit` checks the same again. 404 `PrepareNotFound`; 409
+   * `PrepareAlreadySubmitted`, `PaymentUnresolved`; 410 `PrepareExpired` with `reason`; for a cancellation or a speed-up
+   * also the codes their submit answers; 429 `SubmitRateLimited`. An older wallet-api has no such route: a 404 that is no
+   * refusal (`walletApiRefusal`), which says nothing about the payment. `BitcoinSend` and `MultisigSend` of
+   * `@dfx.swiss/wallet` ask by themselves. `signal` ends the request; one that reached wallet-api still counts there.
+   */
+  async bitcoinCheckPrepare(
+    blockchain: WalletBitcoinBlockchain,
+    prepareId: string,
+    token?: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const url = WalletApiUrl.bitcoinCheckPrepare(blockchain, prepareId);
+    return this.sessionCall({ url, method: 'POST', ...(signal ? { signal } : {}) }, token);
   }
 
   /**
@@ -383,10 +468,10 @@ export class WalletApi {
    * `FeeRateOutOfRange`, `TooManyUnconfirmedAncestors`, `DerivationUnknown`, `PsbtTooLarge` (outgoing: the previous
    * transaction of a coin does not fit the size budget of the PSBT; incoming: not even one copy of the parent fits);
    * 429 `PrepareRateLimited`; 503 `ChainSyncStale`, `FeeEstimatesStale`, `FeeEstimatesUnavailable`, `SpendLockBusy`.
-   * `PaymentSpentOnward` also while a payment of the account that is prepared and not submitted yet spends an output
-   * of any version of the payment (its change): submit or release that payment first. The submit of the speed-up
-   * checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version that is out
-   * of date).
+   * An older wallet-api answers `PaymentSpentOnward` also while a payment of the account that is prepared and not
+   * submitted yet spends an output of any version of the payment (its change): release that payment first. The submit of
+   * the speed-up checks it again (410 `PrepareExpired`, as any submit whose input is an unconfirmed output of a version
+   * that is out of date).
    */
   async bitcoinPrepareSpeedUp(
     blockchain: WalletBitcoinBlockchain,
@@ -404,8 +489,8 @@ export class WalletApi {
    * Prepares a child that pays for the unconfirmed incoming transaction `txid` (`POST incoming/:txid/speed-up`, 201,
    * feature `bitcoinSpeedUp`). Sign it and submit it with `bitcoinSubmit`; release it with `bitcoinCancelPrepare` when
    * the user declines. 404 `ParentNotFound`; 409 `ParentConfirmed`, `ParentReplaced`, `ParentIsOutgoingPayment`,
-   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent, or reserved by
-   * a live prepared payment of the account); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
+   * `OutputNotSpendable`, `OutputAlreadySpent` (every unconfirmed output of it at `addresses` is spent; for an older
+   * wallet-api also by a payment that is only prepared); 422 `OutputBelowCost`, `AncestryUnknown` (retryable),
    * `ParentFeeSufficient`; and the answers common to both speed-up routes (see {@link bitcoinPrepareSpeedUp}).
    */
   async bitcoinPrepareChildPaysForParent(
@@ -441,6 +526,101 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.bitcoinDescriptor(blockchain), method: 'POST', data: request }, token);
   }
 
+  // --- EVM networks (bearer; family `evm`) ------------------------------------------------------------------
+
+  /** Address, balances and payments of the account on `network`. 409 `AddressNotRegistered`. */
+  async evmAccount(network: WalletEvmNetworkId, token?: string): Promise<WalletEvmAccount> {
+    return this.sessionCall({ url: WalletApiUrl.evmAccount(network), method: 'GET' }, token);
+  }
+
+  /** The movements of the address, newest first; the next page with `cursor` (`nextCursor`). */
+  async evmTransactions(
+    network: WalletEvmNetworkId,
+    query?: WalletEvmTransactionsQuery,
+    token?: string,
+  ): Promise<WalletEvmTransactionPage> {
+    return this.sessionCall({ url: WalletApiUrl.evmTransactions(network, query), method: 'GET' }, token);
+  }
+
+  /** The gas prices of the three fee choices. 503 `FeeEstimatesUnavailable`. */
+  async evmFees(network: WalletEvmNetworkId, token?: string): Promise<WalletEvmFees> {
+    return this.sessionCall({ url: WalletApiUrl.evmFees(network), method: 'GET' }, token);
+  }
+
+  /**
+   * Prepares a payment (202, `estimating`): read it with `evmPayment` until it is `prepared` or `refused`. 400
+   * `AssetUnsupported`, `DestinationInvalid`, `AmountInvalid`; 409 `PaymentUnresolved`, `AccountSyncPending`; 422
+   * `InsufficientFunds`, `DestinationIsOwnAddress`; 429 `PrepareRateLimited`; 503 `ChainSyncStale`,
+   * `FeeEstimatesStale`, `SpendLockBusy`.
+   */
+  async evmPrepare(
+    network: WalletEvmNetworkId,
+    request: WalletEvmPrepareRequest,
+    token?: string,
+  ): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmPrepare(network), method: 'POST', data: request }, token);
+  }
+
+  /** One version of a payment. 404 `PrepareNotFound`; 503 `ChainSyncStale` when its estimate does not come in time. */
+  async evmPayment(network: WalletEvmNetworkId, prepareId: string, token?: string): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmPayment(network, prepareId), method: 'GET' }, token);
+  }
+
+  /** Releases a prepared payment that will not be submitted (204). 404 `PrepareNotFound`, 409 `PrepareAlreadySubmitted`. */
+  async evmCancelPrepare(network: WalletEvmNetworkId, prepareId: string, token?: string): Promise<void> {
+    return this.sessionCall({ url: WalletApiUrl.evmCancelPrepare(network, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Begins the confirmation of one prepared payment (feature `transactionPasskeyConfirmation`, 403
+   * `WalletFeatureDisabled` while it is off), with the errors of `bitcoinConfirmBegin`. The confirmation goes to
+   * `evmSubmit`.
+   */
+  async evmConfirmBegin(
+    network: WalletEvmNetworkId,
+    prepareId: string,
+    token?: string,
+  ): Promise<WalletEvmConfirmationBeginResponse> {
+    return this.sessionCall({ url: WalletApiUrl.evmConfirmBegin(network, prepareId), method: 'POST' }, token);
+  }
+
+  /**
+   * Submits a signed payment, speed-up or cancel (202 while `queued`, else 200), or asks for the outcome with the
+   * `prepareId` alone. 403 `TransactionConfirmationRequired`; 409 `NonceTaken`, `PaymentNotSubmitted`; 410
+   * `PrepareExpired`; 422 `TransactionMismatch`, `SignatureInvalid`, `BroadcastRejected`; 429 `SubmitRateLimited`.
+   */
+  async evmSubmit(
+    network: WalletEvmNetworkId,
+    request: WalletEvmSubmitRequest,
+    token?: string,
+  ): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmSubmit(network), method: 'POST', data: request }, token);
+  }
+
+  /**
+   * Prepares a version of a sent payment with higher fees (202, `estimating`), signed and submitted like any other.
+   * `prepareId` is that of any version of the payment. 404 `PaymentNotFound`; 409 with the code of `speedUp.reason`.
+   */
+  async evmPrepareSpeedUp(
+    network: WalletEvmNetworkId,
+    prepareId: string,
+    request: WalletEvmSpeedUpRequest,
+    token?: string,
+  ): Promise<WalletEvmPayment> {
+    return this.sessionCall(
+      { url: WalletApiUrl.evmPrepareSpeedUp(network, prepareId), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /**
+   * Prepares the replacement that cancels a sent payment (202, `estimating`), signed and submitted like any other. It is
+   * no release of a prepared payment (`evmCancelPrepare`). 404 `PaymentNotFound`; 409 with the code of `cancel.reason`.
+   */
+  async evmPrepareCancel(network: WalletEvmNetworkId, prepareId: string, token?: string): Promise<WalletEvmPayment> {
+    return this.sessionCall({ url: WalletApiUrl.evmPrepareCancel(network, prepareId), method: 'POST' }, token);
+  }
+
   // --- Imported seeds (bearer; ciphertext made on the device, M-03 part B) ----------------------------------
 
   async importedSeeds(token?: string): Promise<WalletImportedSeedList> {
@@ -469,6 +649,14 @@ export class WalletApi {
   /** The supported networks and assets (`GET wallet/assets`, public; switch `assetList`). */
   async assets(): Promise<WalletAssetRegistry> {
     return this.publicCall({ url: WalletApiUrl.assets, method: 'GET' });
+  }
+
+  /**
+   * What can be swapped through DFX (`GET wallet/swap/assets`, public; switch `dfxSwap`), as far as this client knows
+   * how to pay and to receive it (`knownWalletSwapAssets`).
+   */
+  async swapAssets(): Promise<WalletSwapAssets> {
+    return knownWalletSwapAssets(await this.publicCall({ url: WalletApiUrl.swapAssets, method: 'GET' }));
   }
 
   /** Balances and values of every wallet of the account in `currency` (switch `portfolioHistory`). */
@@ -590,6 +778,7 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.walletSlotDelete(id, slotId), method: 'POST' }, token);
   }
 
+  /** 409 `WalletPaymentPending` while a payment of the wallet is prepared or queued. */
   async deleteWallet(id: string, token?: string): Promise<void> {
     return this.sessionCall({ url: WalletApiUrl.walletDelete(id), method: 'POST' }, token);
   }
@@ -600,6 +789,19 @@ export class WalletApi {
    */
   async renameWallet(id: string, request: WalletNameRequest, token?: string): Promise<WalletListEntry> {
     return this.sessionCall({ url: WalletApiUrl.walletName(id), method: 'POST', data: request }, token);
+  }
+
+  /** The message the key of an xpub wallet signs to bind the wallet to the account; 429 `ProofRateLimited`. */
+  async walletDeviceChallenge(id: string, token?: string): Promise<WalletDeviceChallenge> {
+    return this.sessionCall({ url: WalletApiUrl.walletDeviceChallenge(id), method: 'POST' }, token);
+  }
+
+  /**
+   * Binds an xpub wallet to the account with the signed message of {@link walletDeviceChallenge}: from then on the
+   * account can send from it. 400 `ProofInvalid`.
+   */
+  async bindWalletDevice(id: string, request: WalletDeviceProofRequest, token?: string): Promise<WalletListEntry> {
+    return this.sessionCall({ url: WalletApiUrl.walletDevice(id), method: 'POST', data: request }, token);
   }
 
   // --- Wallet settings (bearer; switch `walletSettings`) --------------------------------------------------------
@@ -630,14 +832,14 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.waystoneRegtestPrepare, method: 'POST', data: request }, token);
   }
 
-  /** wallet-api's own BIP-360 check of one P2MR witness; it stores and sends nothing. */
+  /** wallet-api's own check of one P2MR witness by the Waystone drafts; it stores and sends nothing. */
   async waystoneRegtestVerify(request: WalletWaystoneVerifyRequest, token?: string): Promise<WalletWaystoneVerify> {
     return this.sessionCall({ url: WalletApiUrl.waystoneRegtestVerify, method: 'POST', data: request }, token);
   }
 
   /**
-   * Registers the device's P2MR address on the live regtest path: of a disposable demo key, or with `stableAddress: true`
-   * the wallet's stable address of the shared DEV network; the answer may carry the account's `welcomeGrant`.
+   * Registers the device's P2MR address on the live regtest path: of a disposable key, or with `stableAddress: true` the
+   * wallet's stable address of the shared test network; the answer may carry the account's `welcomeGrant`.
    */
   async waystoneLiveAddress(
     request: WalletWaystoneLiveAddressRequest,
@@ -736,6 +938,30 @@ export class WalletApi {
     token?: string,
   ): Promise<WalletUltraDescriptorResponse> {
     return this.sessionCall({ url: WalletApiUrl.ultraDescriptor(blockchain), method: 'POST', data: request }, token);
+  }
+
+  /** The message the keys of a key set sign to bind it to the account; 429 `ProofRateLimited`. */
+  async ultraDescriptorChallenge(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorChallengeRequest,
+    token?: string,
+  ): Promise<WalletUltraDescriptorChallenge> {
+    return this.sessionCall(
+      { url: WalletApiUrl.ultraDescriptorChallenge(blockchain), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  /** Removes a key set from the account; 409 `WalletPaymentPending` while a payment of it is prepared or queued. */
+  async ultraDeleteDescriptor(
+    blockchain: WalletBitcoinBlockchain,
+    request: WalletUltraDescriptorDeleteRequest,
+    token?: string,
+  ): Promise<void> {
+    return this.sessionCall(
+      { url: WalletApiUrl.ultraDescriptorDelete(blockchain), method: 'POST', data: request },
+      token,
+    );
   }
 
   async ultraAccount(
@@ -844,6 +1070,77 @@ export class WalletApi {
     return this.sessionCall({ url: WalletApiUrl.lnurlLookupRenew(id), method: 'POST' }, token);
   }
 
+  // --- Paying an OpenCryptoPay link (bearer; 403 `WalletFeatureDisabled` while `openCryptoPay` is off) -----------
+
+  /** Starts a payment of a scanned link; the sync service of wallet-api asks for its offer (`resolving`). */
+  async openCryptoPayCreate(
+    request: WalletOpenCryptoPayCreateRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayPayments, method: 'POST', data: request }, token);
+  }
+
+  /** The payment `id`; with `waitSeconds` (0 to 20) wallet-api waits for a change of a payment that is under way. */
+  async openCryptoPayPayment(
+    id: string,
+    query: { waitSeconds?: number } = {},
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayPayment(id, query.waitSeconds), method: 'GET' }, token);
+  }
+
+  /** A new payment of the link of the payment `id` with a fresh quote; `amountChanged` when it asks for another amount. */
+  async openCryptoPayRenew(id: string, token?: string): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayRenew(id), method: 'POST' }, token);
+  }
+
+  /** Chooses the method of the payment (`selecting`, then `ready`). */
+  async openCryptoPaySelect(
+    id: string,
+    request: WalletOpenCryptoPaySelectRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPayment> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPaySelect(id), method: 'POST', data: request }, token);
+  }
+
+  /** The unsigned Bitcoin transaction of the payment. `bitcoinConfirmBegin` and `bitcoinCancelPrepare` take its `prepareId`. */
+  async openCryptoPayPrepare(
+    id: string,
+    request: WalletOpenCryptoPayPrepareRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayPrepare> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayPrepare(id), method: 'POST', data: request }, token);
+  }
+
+  /** Hands the signed Bitcoin transaction in (202); the provider broadcasts it. A repeat answers `alreadySubmitted`. */
+  async openCryptoPaySubmit(
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPaySubmitResponse> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPaySubmit(id), method: 'POST', data: request }, token);
+  }
+
+  /** The unsigned transaction that takes the coins of a payment back, from its `recoverableAt` on. */
+  async openCryptoPayRecoverPrepare(
+    id: string,
+    request: WalletOpenCryptoPayRecoverRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPayRecoverPrepare> {
+    return this.sessionCall(
+      { url: WalletApiUrl.openCryptoPayRecoverPrepare(id), method: 'POST', data: request },
+      token,
+    );
+  }
+
+  async openCryptoPayRecoverSubmit(
+    id: string,
+    request: WalletOpenCryptoPaySubmitRequest,
+    token?: string,
+  ): Promise<WalletOpenCryptoPaySubmitResponse> {
+    return this.sessionCall({ url: WalletApiUrl.openCryptoPayRecoverSubmit(id), method: 'POST', data: request }, token);
+  }
+
   async sparkCreateSend(request: WalletSparkCreateSendRequest, token?: string): Promise<WalletSparkSend> {
     return this.sessionCall({ url: WalletApiUrl.sparkSends, method: 'POST', data: request }, token);
   }
@@ -860,8 +1157,20 @@ export class WalletApi {
     );
   }
 
-  async sparkSend(id: string, token?: string): Promise<WalletSparkSend> {
-    return this.sessionCall({ url: WalletApiUrl.sparkSend(id), method: 'GET' }, token);
+  /**
+   * The send `id`. With both `waitSeconds` and `knownStatus` a long poll ({@link WalletSparkSendQuery}): wallet-api
+   * answers as soon as the send changes, otherwise after `waitSeconds` with the send unchanged; one without this support
+   * answers at once. `signal` ends the request.
+   */
+  async sparkSend(
+    id: string,
+    token?: string,
+    query: WalletSparkSendQuery = {},
+    signal?: AbortSignal,
+  ): Promise<WalletSparkSend> {
+    const { waitSeconds, knownStatus } = query;
+    const url = `${WalletApiUrl.sparkSend(id)}${Utils.buildQuery({ waitSeconds, knownStatus })}`;
+    return this.sessionCall({ url, method: 'GET', ...(signal ? { signal } : {}) }, token);
   }
 
   async sparkSignSend(id: string, request: WalletSparkSendSignatureRequest, token?: string): Promise<WalletSparkSend> {

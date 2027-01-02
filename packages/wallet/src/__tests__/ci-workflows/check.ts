@@ -1,39 +1,57 @@
 // The CI workflow table (docs/ci-workflows.md) against the workflow files (.github/workflows/*.yml and *.yaml).
 //
-// The file is one table and nothing else, of five columns: the workflow (a short name linked to its YAML; a
-// GitHub-managed workflow without a file is named by its DYNAMIC name), what starts it automatically for each of the
-// branches main, staging and develop, and its mean active runtime. A branch cell names only automatic starts that do
-// work, as labels joined by ` + ` in the order of LABELS, or is `—`:
+// The file has the shape A38 sets for every repository: one table with the mean time of a run from its start to its end
+// for a pull request into develop (PR) and for each of the branches develop, staging and main, a last row `Total`, and a
+// line that names the workflow files that start nothing by themselves. It is made from docs/ci-workflow-runs.json
+// (./measurements):
+// - `–`: nothing starts there by itself;
+// - `3.4 min`: the measured mean, which counts towards the limits of A38 (3 minutes per run, 10 per column);
+// - `(1.9 min)`: the measured mean of the jobs that carry out a deployment, which are exempt from both; a workflow with
+//   other jobs beside them shows both, `0.5 min (1.9 min)`;
+// - `not measured`: a run starts there by itself, and its time is not recorded.
+// The total adds the times without brackets, with `≥` before a sum that lacks the time of a run.
+//
+// Which cells a row has follows from the automatic starts of its workflow per branch. WORKFLOWS names them as labels
+// joined by ` + ` in the order of LABELS, or `—`, and only starts that do work:
 // - `push`: a push to that branch (push filter `branches` / `branches-ignore`);
 // - `PR`: a pull request into that branch (pull_request or pull_request_target, filtered by the target branch);
 // - `dispatch`: a workflow_dispatch on that branch that another automatically started workflow of the repository
 //   sends itself (`gh workflow run <file> --ref <branch>` in a step);
 // - `schedule`, `comment`, `CI run`: schedule, issue_comment and workflow_run, which GitHub takes from the default
 //   branch's file only, so they belong to the default branch's cell.
+// The column PR takes the label `PR` of develop and the column develop its other labels; a pull request into staging or
+// main is a release pull request and belongs to the column of that branch. A workflow that checks a release pull request
+// (`release` of its row) belongs only to the columns of the branches such a pull request goes into, whatever else
+// starts it again (runsIn).
 // An event counts only when at least one job can run on it: a job `if` that is false for the event and branch
 // (conditionHolds) removes it, and so does an event whose runs GitHub ends at startup (NOT_STARTING). A branch that
 // does not exist in the repository, a workflow that starts only by hand (workflow_dispatch), and a workflow disabled on
-// GitHub (DISABLED) have `—` in every cell.
-// WORKFLOWS holds the canonical cells of every file and the digest of its triggers and job conditions; the samples of
-// the runtime are in ./measurements. checkTable() fails when
-// - a workflow file is linked by no row or by two, a link names no workflow file, or a row without a link is no
-//   GitHub-managed workflow of DYNAMIC; also a file without a WORKFLOWS entry and an entry without a file;
-// - a branch cell differs from the canonical cell of its file (a swapped, missing or extra branch included);
+// GitHub (DISABLED) have `—` for every branch.
+// WORKFLOWS holds the canonical labels of every file and the digest of its triggers and job conditions.
+// checkTable() fails when
+// - the table is not the one its record gives (./measurements, render);
+// - the record names a workflow file nowhere or twice, or one that does not exist; also a file without a WORKFLOWS entry
+//   and an entry without a file;
+// - a row has a cell for a column in which its workflow does not start by itself, or lacks one where it does, or a
+//   workflow that starts by itself stands among those that do not;
+// - a deployment is no job of its workflow, or a cell has one without the row naming its jobs;
+// - a row names no workflow file, or its name or note breaks the Markdown table;
+// - a mean is no positive number with one decimal, or the record does not say when and where it was read;
+// - a recorded run has no run ID, an event that gives no run in its column, an invalid time or an end before its start,
+//   or stands there twice; or a cell holds more than MAX_RUNS runs or does not begin with the newest;
 // - the digest of a file's `on` and the `if` of each of its jobs (digestOf) differs from WORKFLOWS: any change of an
 //   event, activity type, branch, path, cron, input or job condition fails until its cells are reviewed and its
 //   digest updated;
-// - the canonical cells contradict the YAML by the rules above (checkEntry), a file has an event outside
-//   KNOWN_EVENTS, or an automatic workflow sends a dispatch whose workflow or ref the checker cannot read;
-// - a workflow cell is not exactly one link (or one DYNAMIC name), or the header is not followed by the delimiter row;
-// - the runtime cell is not the mm:ss of the mean of the file's samples (rounded to the nearest second, half up), or
-//   not `—` for a file without a sample; a file without an entry in MEASUREMENTS or an entry without a file fails;
-// - anything but the table is in the file.
+// - the canonical labels contradict the YAML by the rules above (checkEntry), a file has an event outside
+//   KNOWN_EVENTS, or an automatic workflow sends a dispatch whose workflow or ref the checker cannot read.
+// The limits themselves are checked by scripts/ci_workflow_table.py of DFXswiss/agent.
 //
 // Live settings, no part of the repository, read from the GitHub REST API on 2026-12-17: GET /repos/DFXswiss/packages
 // (default_branch develop) and GET /repos/DFXswiss/packages/actions/workflows (storybook.yml is disabled_manually; no
 // GitHub-managed workflow and no registration without a file has a run that counts). The branches main, staging and
 // develop exist, staging since 2026-12-26.
 import { createHash } from 'crypto';
+import { COLUMNS, Column, Row, Run, TimesRecord, render } from './measurements';
 
 export const NONE = '—';
 export const DEFAULT_BRANCH = 'develop';
@@ -47,7 +65,6 @@ export const NOT_STARTING: Record<string, string[]> = {};
 // agent/approval (ADR-871 section 7 phase 3 of DFXswiss/agent). Neither file may exist, and no workflow_run may list
 // their names (checkRetired).
 export const RETIRED = { files: ['a38-guard.yml', 'a38-pr-event.yml'], names: ['dfx pr guard', 'a38 pr event'] };
-export const HEADER = ['Workflow', ...BRANCHES, 'Ø mm:ss'];
 export const LABELS = ['push', 'PR', 'dispatch', 'schedule', 'comment', 'CI run'];
 // The events the rules read; any other event of a workflow file fails until a rule covers it.
 export const KNOWN_EVENTS = new Set([
@@ -63,17 +80,11 @@ export const KNOWN_EVENTS = new Set([
 export type Branch = (typeof BRANCHES)[number];
 export type Cells = Record<Branch, string>;
 export type Entry = Cells & { digest: string };
-export type Dynamic = Cells & { name: string };
-// [run id, event, active seconds]
-export type Sample = [number, string, number];
 export type Step = { run?: string; uses?: string; with?: Record<string, unknown> };
 export type Doc = { name?: string; on?: any; jobs?: Record<string, { if?: unknown; steps?: Step[] }> };
 export type Files = Record<string, Doc>;
 
 const cells = (main: string, staging: string, develop: string): Cells => ({ main, staging, develop });
-
-// GitHub-managed workflows without a file that run today: none.
-export const DYNAMIC: Record<string, Dynamic> = {};
 
 // The canonical branch cells and the digest (digestOf) of every workflow file.
 export const WORKFLOWS: Record<string, Entry> = {
@@ -86,18 +97,12 @@ export const WORKFLOWS: Record<string, Entry> = {
   'storybook.yml': { ...cells(NONE, NONE, NONE), digest: '3b9c38c5a776e03a' },
 };
 
-export function formatMean(seconds: number): string {
-  const s = Math.round(seconds);
-  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-}
-
-export function meanOf(samples: Sample[]): number {
-  return samples.reduce((sum, [, , s]) => sum + s, 0) / samples.length;
-}
-
-// The runtime cell of a file: the mean of its samples as mm:ss, or `—` without a sample.
-export function runtimeCell(samples: Sample[]): string {
-  return samples.length ? formatMean(meanOf(samples)) : NONE;
+// Whether a workflow with these labels has a cell in a column; `release`: it checks a release pull request.
+export function runsIn(cells: Cells, column: Column, release = false): boolean {
+  const labels = (branch: Branch) => (cells[branch] === NONE ? [] : cells[branch].split(' + '));
+  if (column === 'PR') return !release && labels('develop').includes('PR');
+  if (release) return column !== 'develop' && labels(column).includes('PR');
+  return labels(column).some((label) => column !== 'develop' || label !== 'PR');
 }
 
 function canonical(value: unknown): unknown {
@@ -380,60 +385,6 @@ export function checkEntry(
   return errors;
 }
 
-// The rows of the table; the file holds nothing else.
-export function parseTable(md: string): { rows: { line: number; cells: string[] }[]; errors: string[] } {
-  const errors: string[] = [];
-  const rows: { line: number; cells: string[] }[] = [];
-  let header: string[] | null = null;
-  let delimiter = false;
-  let blankAfterTable: number | null = null;
-  md.split('\n').forEach((line, i) => {
-    if (line.trim() === '') {
-      // A blank line ends a Markdown table: only blank lines may follow it.
-      if (header && blankAfterTable === null) blankAfterTable = i + 1;
-      return;
-    }
-    if (blankAfterTable !== null && blankAfterTable > 0) {
-      errors.push(`line ${blankAfterTable}: a blank line inside the table`);
-      blankAfterTable = 0;
-    }
-    if (!line.startsWith('|')) {
-      errors.push(`line ${i + 1}: the file holds only the table: ${line}`);
-      return;
-    }
-    const parts = line
-      .slice(1, line.endsWith('|') ? -1 : undefined)
-      .split('|')
-      .map((c) => c.trim());
-    const isDelimiter = parts.every((c) => /^:?-+:?$/.test(c));
-    if (!header) header = parts;
-    else if (!delimiter) {
-      if (isDelimiter && parts.length === header.length) delimiter = true;
-      else errors.push(`line ${i + 1}: the delimiter row (| --- | ... |) must follow the header`);
-      if (!isDelimiter) rows.push({ line: i + 1, cells: parts });
-    } else if (isDelimiter) errors.push(`line ${i + 1}: a second delimiter row`);
-    else rows.push({ line: i + 1, cells: parts });
-  });
-  if (!header || header.join('|') !== HEADER.join('|')) errors.push(`the table header must be: ${HEADER.join(' | ')}`);
-  else if (!delimiter) errors.push('the table has no delimiter row');
-  return { rows, errors };
-}
-
-// The file a workflow cell links, or the GitHub-managed workflow it names. The cell is exactly one link, or exactly
-// the name of a GitHub-managed workflow: no second link and no other text.
-function filesOf(cell: string, dynamic: Record<string, Dynamic>): { files?: string[]; error?: string } {
-  const file = Object.keys(dynamic).find((f) => dynamic[f].name === cell);
-  if (file) return { files: [file] };
-  const links = [...cell.matchAll(/\[[^\]]*\]\(([^)]*)\)/g)];
-  if (links.length === 0) return { error: `"${cell}" links no workflow file and is no GitHub-managed workflow` };
-  const one = /^\[[^\]|]+\]\(([^)]*)\)$/.exec(cell);
-  if (!one) return { error: `"${cell}" must be exactly one link to a workflow file, without other text` };
-  if (!/^\.\.\/\.github\/workflows\/[^/)]+\.ya?ml$/.test(one[1])) {
-    return { error: `link ${one[1]} is not ../.github/workflows/<file>.yml or .yaml` };
-  }
-  return { files: [one[1].slice('../.github/workflows/'.length)] };
-}
-
 // The errors of a retired guard workflow: a RETIRED file under .github/workflows, or a workflow_run trigger that lists
 // a RETIRED workflow name.
 export function checkRetired(files: Files): string[] {
@@ -449,91 +400,120 @@ export function checkRetired(files: Files): string[] {
 }
 
 export type Options = {
-  measurements?: Record<string, Sample[]>;
-  dynamic?: Record<string, Dynamic>;
   workflows?: Record<string, Entry>;
   // The files DISABLED and NOT_STARTING name (default: both lists).
   liveSettings?: string[];
 };
 
 // files: { '<file name>': <parsed YAML> } of every *.yml and *.yaml under .github/workflows.
-export function checkTable(md: string, files: Files, measurements: Record<string, Sample[]>, opts: Options = {}) {
-  const dynamic = opts.dynamic ?? DYNAMIC;
+export function checkTable(md: string, files: Files, record: TimesRecord, opts: Options = {}): string[] {
   const workflows = opts.workflows ?? WORKFLOWS;
-  const { rows, errors } = parseTable(md);
-  const seen = new Set<string>();
-  for (const { line, cells: row } of rows) {
-    const at = `line ${line}`;
-    if (row.length !== HEADER.length) {
-      errors.push(`${at}: ${row.length} cells, expected ${HEADER.length}`);
-      continue;
-    }
-    const [wfCell, ...rest] = row;
-    const runtime = rest[BRANCHES.length];
-    const linked = filesOf(wfCell, dynamic);
-    if (linked.error) {
-      errors.push(`${at}: ${linked.error}`);
-      continue;
-    }
-    for (const file of linked.files) {
-      if (seen.has(file)) {
-        errors.push(`${at}: ${file} is in two rows`);
-        continue;
-      }
-      seen.add(file);
-      const isDynamic = file in dynamic;
-      if (!isDynamic && !files[file]) {
-        errors.push(`${at}: ${file} is no file under .github/workflows`);
-        continue;
-      }
-      const entry = isDynamic ? dynamic[file] : workflows[file];
-      if (!entry) errors.push(`${at}: WORKFLOWS has no entry for ${file}`);
-      else {
-        BRANCHES.forEach((branch, i) => {
-          if (rest[i] !== entry[branch]) errors.push(`${at}: ${branch} of ${file} must be: ${entry[branch]}`);
-        });
-      }
-      const samples = measurements[file];
-      if (!samples) errors.push(`${at}: no measurement entry for ${file}`);
-      else if (runtime !== runtimeCell(samples)) {
-        errors.push(`${at}: ${file} must show ${runtimeCell(samples)} as measured, not ${runtime}`);
-      }
-    }
+  const errors: string[] = [];
+  if (md !== render(record)) errors.push('docs/ci-workflows.md is not the table docs/ci-workflow-runs.json gives');
+  const named = [...record.rows.flatMap((row) => row.files), ...record.others];
+  for (const file of new Set(named)) {
+    if (named.filter((other) => other === file).length > 1) errors.push(`${file} is named twice`);
+    if (!(file in files)) errors.push(`${file} is no file under .github/workflows`);
+  }
+  const source = record.reading === undefined || isSource(record.reading);
+  if (!source) errors.push('reading needs a real date (read_at) and a text that says where the means are from (basis)');
+  const reading = source && record.reading !== undefined;
+  for (const row of record.rows) errors.push(...checkRow(row, files, workflows, reading));
+  for (const file of record.others) {
+    const starts = workflows[file] && BRANCHES.some((branch) => workflows[file][branch] !== NONE);
+    if (starts) errors.push(`${file} starts by itself and needs a row`);
   }
   for (const file of Object.keys(files)) {
-    if (!seen.has(file)) errors.push(`missing row for ${file}`);
+    if (!named.includes(file)) errors.push(`nothing names ${file}`);
     if (workflows[file]) errors.push(...checkEntry(file, files, workflows[file]));
+    else errors.push(`WORKFLOWS has no entry for ${file}`);
   }
-  for (const file of Object.keys(dynamic)) if (!seen.has(file)) errors.push(`missing row for ${file}`);
   for (const file of Object.keys(workflows)) if (!(file in files)) errors.push(`WORKFLOWS entry ${file} has no file`);
   for (const file of opts.liveSettings ?? [...DISABLED, ...Object.keys(NOT_STARTING)]) {
     if (!(file in files)) errors.push(`DISABLED or NOT_STARTING names ${file}, which is no workflow file`);
   }
-  for (const [file, samples] of Object.entries(measurements)) {
-    if (!(file in files) && !(file in dynamic)) errors.push(`measurement for ${file}, which is no workflow`);
-    errors.push(...checkSamples(file, samples));
+  return errors;
+}
+
+// A time as GitHub gives it, for example 2027-01-02T10:00:00Z, that the calendar has.
+function isTime(text: unknown): text is string {
+  if (typeof text !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(text)) return false;
+  const time = new Date(text);
+  return !Number.isNaN(time.getTime()) && time.toISOString() === text.replace('Z', '.000Z');
+}
+
+function isSource(reading: any): boolean {
+  const { read_at, basis } = reading ?? {};
+  return typeof read_at === 'string' && isTime(`${read_at}T00:00:00Z`) && typeof basis === 'string' && !!basis.trim();
+}
+
+// The newest runs a cell holds, its checks and its deployment together, and the events of the runs that belong to a
+// column: those scripts/ci_workflow_table.py of DFXswiss/agent measures.
+const MAX_RUNS = 20;
+const BRANCH_EVENTS = ['push', 'schedule', 'workflow_run'];
+const PULL_EVENTS = ['pull_request', 'workflow_dispatch', 'issue_comment'];
+const RELEASE_EVENTS = ['pull_request', 'workflow_dispatch'];
+
+const isPart = (part: unknown): boolean => typeof part === 'object' && part !== null && !Array.isArray(part);
+
+// The errors of the recorded runs of one part of a cell; `events`: the events a run of this cell may have.
+function checkRuns(at: string, runs: Run[], events: string[]): string[] {
+  const errors: string[] = [];
+  const ids = runs.map(([id]) => id);
+  for (const [id, event, start, end] of runs) {
+    if (!Number.isSafeInteger(id) || id <= 0) errors.push(`${at}: ${id} is no run ID`);
+    if (ids.indexOf(id) !== ids.lastIndexOf(id)) errors.push(`${at}: run ${id} is recorded twice`);
+    if (!events.includes(event)) errors.push(`${at}: run ${id} has the event ${event}, which gives no run there`);
+    if (!isTime(start) || !isTime(end)) errors.push(`${at}: run ${id} has an invalid time`);
+    else if (end < start) errors.push(`${at}: run ${id} ends before it starts`);
   }
   return errors;
 }
 
-// A sample list holds at most 20 first-attempt runs, each with a positive active time and a unique run id.
-export function checkSamples(file: string, samples: Sample[]): string[] {
+// The errors of one row of the record against the workflow files; `reading`: the record says where its means are from.
+function checkRow(row: Row, files: Files, workflows: Record<string, Entry>, reading: boolean): string[] {
   const errors: string[] = [];
-  if (!Array.isArray(samples) || samples.length > 20) return [`invalid measurement for ${file}: 0 to 20 samples`];
-  const ids = new Set<number>();
-  for (const s of samples) {
-    const ok =
-      Array.isArray(s) &&
-      s.length === 3 &&
-      Number.isInteger(s[0]) &&
-      s[0] > 0 &&
-      typeof s[1] === 'string' &&
-      s[1] !== '' &&
-      typeof s[2] === 'number' &&
-      s[2] > 0;
-    if (!ok) errors.push(`invalid measurement for ${file}: sample ${JSON.stringify(s)}`);
-    else if (ids.has(s[0])) errors.push(`invalid measurement for ${file}: run ${s[0]} twice`);
-    else ids.add(s[0]);
+  if (row.files.length === 0) errors.push(`${row.name}: a row without a workflow file`);
+  for (const text of [row.name, row.note ?? '-']) {
+    if (text.trim() === '' || /[|[\]\r\n]/.test(text)) errors.push(`${row.name}: a name or note that breaks the table`);
+  }
+  const started = row.files.flatMap((file) => Object.keys(eventsOf(files[file]?.on)));
+  const columns = Object.keys(row.cells);
+  if (columns.length === 0) errors.push(`${row.name}: a row without a cell`);
+  for (const column of columns)
+    if (!COLUMNS.includes(column as Column)) errors.push(`${row.name}: ${column} is no column`);
+  for (const file of row.files) {
+    if (!workflows[file]) continue;
+    for (const column of COLUMNS) {
+      const runs = runsIn(workflows[file], column, row.release);
+      if (runs !== column in row.cells) {
+        errors.push(
+          `${row.name}, ${column}: ${file} ${runs ? 'starts there and has no cell' : 'does not start there'}`,
+        );
+      }
+    }
+  }
+  const jobs = row.files.flatMap((file) => Object.keys(files[file]?.jobs ?? {}));
+  for (const job of row.deploy_jobs ?? []) if (!jobs.includes(job)) errors.push(`${row.name}: no job ${job}`);
+  for (const [column, cell] of Object.entries(row.cells)) {
+    const at = `${row.name}, ${column}`;
+    if (cell.deploy && !row.deploy_jobs?.length) errors.push(`${at}: brackets without a deployment job`);
+    if ('deploy' in cell && !isPart(cell.deploy)) errors.push(`${at}: a deployment that is no record`);
+    // a run that checks and deploys stands in both parts
+    const ids = new Set([...(cell.runs ?? []), ...(cell.deploy?.runs ?? [])].map(([id]) => id));
+    if (ids.size > MAX_RUNS) errors.push(`${at}: ${ids.size} runs, at most ${MAX_RUNS}`);
+    const allowed = row.release ? RELEASE_EVENTS : column === 'PR' ? PULL_EVENTS : BRANCH_EVENTS;
+    const events = started.filter((event) => allowed.includes(event));
+    // newest first; the start of a deployment is that of its job, which need not follow the order of the runs
+    const starts = (cell.runs ?? []).map(([, , start]) => start);
+    if (starts.some((start, i) => i > 0 && start > starts[i - 1])) errors.push(`${at}: the newest run is not first`);
+    for (const { mean, runs } of [cell, cell.deploy ?? {}]) {
+      errors.push(...checkRuns(at, runs ?? [], events));
+      if (mean === undefined) continue;
+      if (!/^\d+\.\d$/.test(mean) || Number(mean) === 0) errors.push(`${at}: invalid mean ${mean}`);
+      if (runs?.length) errors.push(`${at}: a mean beside recorded runs`);
+      if (!reading) errors.push(`${at}: a mean without its source (reading)`);
+    }
   }
   return errors;
 }

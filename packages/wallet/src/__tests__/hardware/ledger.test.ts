@@ -15,6 +15,7 @@ import {
   SEND_PARAMS,
   deviceSignatures,
   fakeWalletApi,
+  hostilePsbts,
   prepareAnswer,
   ring,
   signContext,
@@ -195,6 +196,35 @@ describe('LedgerSigner', () => {
     expect(result.signed.hex).toBe(signBitcoinPsbt(RING, prepare.psbt).hex);
     expect(bitcoinSubmit).toHaveBeenCalledTimes(1);
     expect(fake.client.signPsbt).toHaveBeenCalledWith(prepare.psbt, expect.anything(), null);
+  });
+
+  it.each(hostilePsbts())('hands the device what was checked alone: $name', async ({ psbt }) => {
+    const fake = fakeLedger();
+    const ledger = signer(fake);
+    await ledger.connect();
+    const checked = prepareAnswer().psbt;
+    await ledger.signPsbt(psbt, signContext(checked));
+    expect(fake.client.signPsbt.mock.calls.map(([asked]) => asked)).toEqual([checked]);
+  });
+
+  // As for the BitBox02: `BitcoinSend` asks its guard in the tick it calls the signer.
+  it('makes its only request for a payment and an address in the tick of the call', async () => {
+    const fake = fakeLedger();
+    const ledger = signer(fake);
+    await ledger.connect();
+    const { psbt } = prepareAnswer();
+    const requests = () =>
+      Object.entries(fake.client).flatMap(([name, call]) => (call.mock.calls.length ? [name] : []));
+    for (const [name, call] of [
+      ['signPsbt', () => ledger.signPsbt(psbt, signContext(psbt))],
+      ['getWalletAddress', () => ledger.showAddress(0, 0)],
+    ] as const) {
+      jest.clearAllMocks();
+      const running = call();
+      expect(requests()).toEqual([name]);
+      await running;
+      expect(requests()).toEqual([name]);
+    }
   });
 
   it('refuses to sign before connecting or for another account', async () => {

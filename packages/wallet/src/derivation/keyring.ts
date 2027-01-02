@@ -12,6 +12,7 @@ import {
   checkChain,
   checkIndex,
   hash160,
+  multisigAccountPath,
   p2wpkhAddress,
   p2wpkhKeyHash,
 } from './bitcoin-keys';
@@ -20,7 +21,6 @@ import { encodeSparkAddress, SPARK_IDENTITY_PATH } from './spark-keys';
 import { normalizeBip39Passphrase, normalizeImportMnemonic } from '../imported-seed/bip39';
 import { IMPORT_PURPOSE, IMPORT_SCRIPT_TYPES, ImportScriptType } from '../imported-seed/script-types';
 import { normalizeMnemonicV1, seedFromMnemonic } from './v1';
-import { waystoneSharedSecretKeyV1 } from './waystone-shared-key';
 import { waystoneTripleSecretsV2, type WaystoneTripleSecretsV2 } from './waystone-triple-key';
 
 export interface KeyRingOptions {
@@ -74,6 +74,8 @@ export interface SparkIdentityInfo {
 export type KeyPath =
   | { family: 'evm'; index: number }
   | { family: 'bitcoin'; chain: BitcoinChain; index: number }
+  /** A key of the ring's multisig account (`KeyRing.bitcoinMultisigAccount`). */
+  | { family: 'multisig'; chain: BitcoinChain; index: number }
   | { family: 'spark' };
 
 interface Secrets {
@@ -88,6 +90,8 @@ interface PublicNodes {
   evmChain: HDKey;
   fingerprint: string;
   spark?: SparkIdentityInfo;
+  /** The multisig account once derived. */
+  bitcoinMultisig?: BitcoinAccountInfo;
   /** The account's extended public key once encoded: every PSBT description and check reads it (`bitcoinAccount`). */
   bitcoinXpub?: string;
   /**
@@ -229,6 +233,22 @@ export class KeyRing implements BitcoinAccountKeys {
     };
   }
 
+  /**
+   * The key this wallet adds to a multisig wallet of own keys (`MultisigWallet`): the BIP-48 account 0 for native segwit,
+   * `m/48'/0'/0'/2'` on mainnet and `m/48'/1'/0'/2'` on the test networks, with the master fingerprint. A frozen
+   * derivation from the BIP-39 seed, so the recovery words restore it in any coordinator. The private key stays in the
+   * ring and is wiped with it.
+   */
+  bitcoinMultisigAccount(): BitcoinAccountInfo {
+    const nodes = this.publicNodes();
+    if (!nodes.bitcoinMultisig) {
+      const path = multisigAccountPath(this.bitcoinNetwork);
+      const { publicExtendedKey: xpub } = neutered(this.secret().master.derive(path));
+      nodes.bitcoinMultisig = { path, xpub, fingerprint: nodes.fingerprint };
+    }
+    return { ...nodes.bitcoinMultisig };
+  }
+
   /** BIP-84 P2WPKH address of the receive (0) or change (1) chain. */
   bitcoinAddress(chain: BitcoinChain, index: number): BitcoinAddressInfo {
     checkChain(chain);
@@ -327,26 +347,7 @@ export function withPrivateKey<T>(keys: KeyRing, path: KeyPath, use: (privateKey
 }
 
 /**
- * Package-internal access to the ring's stable Waystone test key (`WAYSTONE_SHARED_V1`, DEV shared network only, see
- * `WaystoneSharedWallet`): derives it from the ring's seed, passes it to the synchronous `use` and wipes it afterwards.
- * It is no key of the ring's chains and none of them is used for it. Not exported from the package index.
- */
-export function withWaystoneSharedKey<T>(keys: KeyRing, use: (secretKey: Uint8Array) => T): T {
-  const secret = secrets.get(keys);
-  if (!secret) throw wipedError();
-  const secretKey = waystoneSharedSecretKeyV1(secret.seed);
-  try {
-    const result = use(secretKey);
-    if (result instanceof Promise)
-      throw new WalletError('async-key-use', 'Private keys may only be used synchronously');
-    return result;
-  } finally {
-    wipeBytes(secretKey);
-  }
-}
-
-/**
- * Package-internal access to the ring's Waystone v2 secrets (`WAYSTONE_TRIPLE_V2`, DEV shared network only, see
+ * Package-internal access to the ring's Waystone secrets (`WAYSTONE_TRIPLE_V2`, shared test network only, see
  * `WaystoneTripleWallet`): derives them from the ring's seed, passes them to the synchronous `use` and wipes all three
  * afterwards, also when `use` throws. No key of the ring's chains is used for them. Not exported from the package index.
  */
@@ -372,6 +373,10 @@ function keyPathString(network: BitcoinNetwork, path: KeyPath): string {
       return evmAddressPath(path.index);
     case 'bitcoin':
       return bitcoinAddressPath(network, path.chain, path.index);
+    case 'multisig':
+      checkChain(path.chain);
+      checkIndex(path.index);
+      return `${multisigAccountPath(network)}/${path.chain}/${path.index}`;
     case 'spark':
       return SPARK_IDENTITY_PATH;
     default:

@@ -1,27 +1,19 @@
-import type { BitcoinNetwork } from '../config/environment';
 import type { BitcoinChain } from '../derivation/bitcoin-keys';
 import type { BitcoinWatchAccount } from '../derivation/watch-account';
 import type { BitcoinPsbtSignContext } from '../signing/psbt-signer';
-import type { HardwareAccountTarget, HardwareBitcoinSigner, HardwareSignerOptions } from './common';
-import {
-  addressMismatch,
-  checkContext,
-  deviceAccount,
-  deviceCall,
-  hardwareAccount,
-  HardwareWalletError,
-  sameAddress,
-} from './common';
-import { defaultExport, loadHardwareSdk } from './loader';
-import { importBitBoxApi } from './sdk/bitbox';
+import { BITBOX_MIN_FIRMWARE } from './bitbox-connection';
+import type { BitBox02SignerOptions, BitBoxBase, BitBoxCoin, P2wpkhConfig } from './bitbox-device';
+import { BITBOX_COINS, BitBox02Device, P2WPKH } from './bitbox-device';
+import type { HardwareAccountTarget, HardwareBitcoinSigner } from './common';
+import { addressMismatch, deviceAccount, deviceRequest, hardwareAccount, sameAddress } from './common';
 
-type BitBoxCoin = 'btc' | 'tbtc' | 'rbtc';
-type P2wpkhConfig = { simpleType: 'p2wpkh' };
+export { BITBOX_COINS, BITBOX_MIN_FIRMWARE };
+export type { BitBox02SignerOptions };
+export { BitBox02MultisigSigner } from './bitbox-multisig';
+export type { BitBox02MultisigSignerOptions, MultisigPairedBitBoxLike } from './bitbox-multisig';
 
-/** The part of `PairedBitBox` of `bitbox-api` the signer uses. */
-export interface PairedBitBoxLike {
-  rootFingerprint(): Promise<string>;
-  btcXpub(coin: BitBoxCoin, keypath: string, xpubType: 'xpub' | 'tpub', display: boolean): Promise<string>;
+/** The part of `PairedBitBox` of `@bitboxswiss/bitbox-api` the signer of a single-key account uses. */
+export interface PairedBitBoxLike extends BitBoxBase {
   btcAddress(coin: BitBoxCoin, keypath: string, scriptConfig: P2wpkhConfig, display: boolean): Promise<string>;
   btcSignPSBT(
     coin: BitBoxCoin,
@@ -29,134 +21,74 @@ export interface PairedBitBoxLike {
     forceScriptConfig: { scriptConfig: P2wpkhConfig; keypath: string },
     formatUnit: 'default',
   ): Promise<string>;
-  close(): void;
-}
-
-interface BitBoxModule {
-  bitbox02ConnectAuto(onClose?: () => void): Promise<{
-    unlockAndPair(): Promise<{ getPairingCode(): string | undefined; waitConfirm(): Promise<PairedBitBoxLike> }>;
-  }>;
-}
-
-export interface BitBox02SignerOptions extends HardwareSignerOptions {
-  /**
-   * Shows the pairing code of a new pairing; the user compares it with the code on the device. Not called when the
-   * device was paired with this browser before.
-   */
-  onPairingCode?: (code: string) => void;
-  /** The device was unplugged or closed the connection. */
-  onClose?: () => void;
-}
-
-/** bitbox-api's coin of each network: regtest is `rbtc`, the signet Mutinynet `tbtc` (`tb1` addresses). */
-export const BITBOX_COINS: Readonly<Record<BitcoinNetwork, BitBoxCoin>> = Object.freeze({
-  mainnet: 'btc',
-  testnet4: 'tbtc',
-  regtest: 'rbtc',
-  mutinynet: 'tbtc',
-});
-
-const P2WPKH: P2wpkhConfig = { simpleType: 'p2wpkh' };
-
-/** bitbox-api reports errors as `{ code, message }`; these codes are a refusal on the device. */
-function cancelled(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null | undefined)?.code;
-  return code === 'user-abort' || code === 'bitbox-user-abort';
 }
 
 /**
- * BitBox02 (Bitcoin-only and Multi edition) through `bitbox-api` (WebAssembly; WebHID in Chromium, otherwise the
+ * BitBox02 (Bitcoin-only and Multi edition) through `@bitboxswiss/bitbox-api` (WebHID in Chromium, otherwise the
  * BitBoxBridge on `localhost`). The first connection pairs the browser with the device (`onPairingCode`). The device
  * signs the PSBT with the account's script config forced to BIP-84 P2WPKH and shows outputs and fee; it recognizes
- * change by its derivation.
+ * change by its derivation, so it gets a PSBT that names only the derivations checked here.
+ *
+ * A call that waits for the device ends with `hardware-device-error` when the caller disconnects and, with WebHID from
+ * the moment the device was found, when it is unplugged; whatever the device answers later is dropped. A newer `connect`
+ * replaces one that is still running, which ends the same way. With WebHID every connection closes the handle it opened
+ * and no other one, also when it is given up before its pairing ended, and `connect` waits until the one before has
+ * closed; `disconnect` ends that wait like any other. A connection given up while the browser still opens the device ends
+ * at once, and the handle is closed as soon as it is open. The BitBoxBridge has no such handle: the library closes that
+ * connection only once it is paired.
  */
-export class BitBox02Signer implements HardwareBitcoinSigner {
-  readonly device = 'bitbox02' as const;
-  readonly bitcoinNetwork: BitcoinNetwork;
+export class BitBox02Signer
+  extends BitBox02Device<PairedBitBoxLike, BitcoinWatchAccount>
+  implements HardwareBitcoinSigner
+{
   readonly accountPath: string;
   private readonly target: HardwareAccountTarget;
-  private readonly coin: BitBoxCoin;
-  private paired?: PairedBitBoxLike;
-  private connected?: BitcoinWatchAccount;
 
-  constructor(private readonly options: BitBox02SignerOptions) {
-    this.target = hardwareAccount(options);
-    this.bitcoinNetwork = this.target.network;
-    this.accountPath = this.target.path;
-    this.coin = BITBOX_COINS[this.bitcoinNetwork];
+  constructor(options: BitBox02SignerOptions) {
+    const target = hardwareAccount(options);
+    super(target.network, options);
+    this.target = target;
+    this.accountPath = target.path;
   }
 
-  async connect(): Promise<BitcoinWatchAccount> {
-    await this.disconnect();
-    const sdk = await loadHardwareSdk('bitbox', this.options.imports, importBitBoxApi, (module) =>
-      [module, defaultExport(module)].find(
-        (value): value is BitBoxModule =>
-          typeof (value as Partial<BitBoxModule> | undefined)?.bitbox02ConnectAuto === 'function',
-      ),
-    );
-    const device = await deviceCall(this.device, () => sdk.bitbox02ConnectAuto(this.options.onClose), cancelled);
-    const pairing = await deviceCall(this.device, () => device.unlockAndPair(), cancelled);
-    const code = pairing.getPairingCode();
-    if (code !== undefined) this.options.onPairingCode?.(code);
-    const paired = await deviceCall(this.device, () => pairing.waitConfirm(), cancelled);
-    try {
-      const fingerprint = await deviceCall(this.device, () => paired.rootFingerprint(), cancelled);
-      const xpubType = this.bitcoinNetwork === 'mainnet' ? 'xpub' : 'tpub';
-      const xpub = await deviceCall(
-        this.device,
-        () => paired.btcXpub(this.coin, this.accountPath, xpubType, false),
-        cancelled,
-      );
-      this.connected = deviceAccount(this.target, xpub, fingerprint);
-      this.paired = paired;
-      return this.connected;
-    } catch (error) {
-      paired.close();
-      throw error;
-    }
+  connect(): Promise<BitcoinWatchAccount> {
+    return this.openDevice(async (connection, paired) => {
+      const fingerprint = await connection.run(() => paired.rootFingerprint());
+      return deviceAccount(this.target, await this.readXpub(connection, paired, this.accountPath), fingerprint);
+    });
   }
 
   account(): BitcoinWatchAccount | undefined {
-    return this.connected;
+    return this.connected();
   }
 
   async showAddress(chain: BitcoinChain, index: number): Promise<string> {
-    const { account, paired } = this.require();
+    const { connection, read: account, paired } = this.require();
     const { address: expected, path } = account.bitcoinAddress(chain, index);
-    const shown = await deviceCall(this.device, () => paired.btcAddress(this.coin, path, P2WPKH, true), cancelled);
+    const shown = await connection.run(() => paired.btcAddress(this.coin, path, P2WPKH, true));
     if (!sameAddress(this.bitcoinNetwork, expected, shown)) throw addressMismatch(this.device, chain, index);
     return expected;
   }
 
   async signPsbt(psbtBase64: string, context: BitcoinPsbtSignContext): Promise<string> {
-    const { account, paired } = this.require();
-    checkContext(this.device, account, context);
-    const signed = await deviceCall(
-      this.device,
-      () => paired.btcSignPSBT(this.coin, psbtBase64, { scriptConfig: P2WPKH, keypath: this.accountPath }, 'default'),
-      cancelled,
+    const { connection, read: account, paired } = this.require();
+    // The library reads the first derivation with the device's fingerprint: it gets the checked ones and no other.
+    const { psbt } = deviceRequest(this.device, account, psbtBase64, context);
+    const signed = await connection.run(() =>
+      paired.btcSignPSBT(this.coin, psbt, { scriptConfig: P2WPKH, keypath: this.accountPath }, 'default'),
     );
-    if (typeof signed !== 'string') {
-      throw new HardwareWalletError('hardware-invalid-answer', 'The BitBox02 answered no PSBT', this.device);
-    }
-    return signed;
+    return this.signedPsbt(signed);
   }
 
-  async disconnect(): Promise<void> {
-    const paired = this.paired;
-    this.paired = undefined;
-    this.connected = undefined;
-    try {
-      paired?.close();
-    } catch {
-      // Closing is best effort: the device may be gone already.
-    }
-  }
-
-  private require(): { account: BitcoinWatchAccount; paired: PairedBitBoxLike } {
-    if (!this.paired || !this.connected) {
-      throw new HardwareWalletError('hardware-not-connected', 'Connect the device first', this.device);
-    }
-    return { account: this.connected, paired: this.paired };
+  /**
+   * Signs wallet-api's proof request for the connected account (`message` of `walletDeviceChallenge`) with the key of
+   * its first receive address, `<account path>/0/0`, and answers the 65 byte signature in base64 (`signature` of
+   * `bindWalletDevice`). A message of any other form, or for another registration, never reaches the device
+   * (`hardware-invalid-message`). The signature is checked here before it is returned.
+   */
+  async signKeyProof(message: string): Promise<string> {
+    const device = this.require();
+    const { read: account } = device;
+    return this.signProof(device, account.bitcoinAddress(0, 0), account.descriptor(), message);
   }
 }

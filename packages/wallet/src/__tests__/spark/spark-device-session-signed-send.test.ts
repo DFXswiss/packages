@@ -171,10 +171,8 @@ describe('two calls of one request id: the first signs, the second ends in anoth
       .mockResolvedValueOnce(row)
       .mockResolvedValueOnce({ ...row, status: 'requested', package: null });
     api.sparkSignSend.mockRejectedValue(lost());
-    let failed = false;
-    api.sparkSend.mockImplementation(() =>
-      failed ? Promise.resolve({ ...row, status: 'failed', errorCode: 'x' }) : new Promise(() => undefined),
-    );
+    const reads: ((answer: WalletSparkSend) => void)[] = [];
+    api.sparkSend.mockImplementation(() => new Promise((resolve) => reads.push(resolve)));
     const first = call(harness, row);
     await flush();
     const other = call(harness, row);
@@ -182,8 +180,9 @@ describe('two calls of one request id: the first signs, the second ends in anoth
     first.answer(true);
     await flush();
     expect(harness.signers.sparkSigner.prepareTransfer).toHaveBeenCalledTimes(1);
-    failed = true;
-    await jest.advanceTimersByTimeAsync(1_000);
+    // The second call reads since it was created; the first follows only since its signature.
+    expect(reads.length).toBe(2);
+    reads[0]({ ...row, status: 'failed', errorCode: 'x' });
     await flush();
     expect(other.ended.done).toBe(true);
     expect(api.sparkRefuseSend).not.toHaveBeenCalled();
@@ -419,11 +418,11 @@ describe('a record that is signed while a path that deletes records runs', () =>
     ['a record older than a week of a listed send', 8 * DAY, true],
   ])('keeps it when the clean-up of sends() read %s before a call took it up and signed it', async (_l, age, list) => {
     const records = heldStore();
+    const { harness, row } = await session(records);
     await records.inner.set(NAMESPACE, SEND_1.clientRequestId, {
-      request: { destination: 'x', amountSats: 1 },
+      request: { destination: row.destination, amountSats: 1005 },
       storedAt: NOW - age,
     });
-    const { harness, row } = await session(records);
     harness.api.sparkSends.mockResolvedValue({ sends: list ? [row] : [] });
     // sends() reads the old record and is held right there; a call takes the request up and signs it meanwhile.
     records.holdNext('get');

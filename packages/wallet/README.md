@@ -49,7 +49,7 @@ this repository):
   modules (`http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`), the HTTP and socket clients `axios`, `undici`,
   `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `ky`, `got`, `ws`, `isomorphic-ws` and `socket.io-client`,
   `ethers`, `viem`, `web3`, the `@breeztech/`, `@reown/` and `@walletconnect/` packages, and the hardware wallet SDKs
-  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `bitbox-api` (exempt only as the extension below says); another
+  `@ledgerhq/`, `ledger-bitcoin`, `@trezor/` and `@bitboxswiss/` (exempt only as the extension below says); another
   package with its own connections is for the review;
 - `import()`, `require` and `import x = require()` with a computed module name or a URL (`https:`, `data:`); `require`
   used other than as a direct call, `module.require`, `globalThis.require` and `createRequire` (by name, imported,
@@ -76,11 +76,11 @@ listed violation (C2 to C5: the listed entry covers the import, not each call).
 
 **Extension for hardware wallets (device transport only).** The hardware signers (`src/hardware/`, the subpath
 exports `@dfx.swiss/wallet/hardware/*`) load the SDKs of Ledger (`@ledgerhq/hw-transport-webhid`, `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin`),
-Trezor (`@trezor/connect-web`) and BitBox02 (`bitbox-api`), which open their own connections: to the device over
+Trezor (`@trezor/connect-web`) and BitBox02 (`@bitboxswiss/bitbox-api`), which open their own connections: to the device over
 WebHID, WebUSB or Web Bluetooth, for Trezor to Trezor's Connect page (Connect 9: iframe and popup of
 `connect.trezor.io`, or a self-hosted `connectSrc`; Connect 10: Suite web popup on `suite.trezor.io`) or Trezor Suite on
 the desktop, and for BitBox02 without WebHID to the BitBoxBridge on `localhost`. They are used only to read
-the account xpub and fingerprint, show an address and sign a PSBT that this package checked; no wallet data (balances,
+the account xpub and fingerprint, show an address, and sign a PSBT or a key proof that this package checked; no wallet data (balances,
 history, UTXOs, fees, prices, previous transactions) comes from them, and nothing is broadcast through them: wallet
 data still comes only from wallet-api, and the signed transaction goes to wallet-api. The check knows these modules
 (`NETWORK_MODULES`) and exempts exactly one import per SDK, each in its own module of `src/hardware/sdk/`, listed
@@ -191,7 +191,10 @@ seed, and only as ciphertext (section "Imported seeds").
   that follows, which may be the one of another key ring (`connect(otherKeys)` on the same object): after a
   `disconnect`, a new `connect` or a pause, a sign request of an earlier `receive` or `send` job is refused with
   `policy`. A `send()` or `receive()` call that is still running when the session is started for another key ring
-  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet: a send checks
+  ends with `spark-session-not-running` instead of binding its send or receive to the other wallet (a send the user
+  already cancelled ends with `spark-session-not-running` while it is still `requested`, or `spark-send-cancelled`
+  once it is `prepared`; in either case it is not bound to the other key ring and nothing is signed, no refusal is
+  posted after the session ended, and one already sent is neither withdrawn nor sent again): a send checks
   the key ring again directly before the user's yes binds it (for a leaf swap and for a package) and directly before
   its package is signed, after every request in between, so neither a swap nor a package is signed by the signer of
   another key ring; after a pause
@@ -219,8 +222,9 @@ seed, and only as ciphertext (section "Imported seeds").
   a leaf whose every transaction the device built itself and found to stay with the wallet's own key
   ([Renewal rule](#renewal-rule)). `signLeafRefundSpend` is always refused.
   **A send is bound at the user's confirmation, not at its creation:** from `POST send` until `confirm` answered
-  `true` (and the passkey answered, where it is required) the device knows the send but answers only public keys in
-  its job; `prepareTransfer`, `prepareClaim`, `signFrost` and `signMessage` are refused with
+  `true` (and the passkey answered, where it is required) the device knows the send but answers in its job only public
+  keys and the renewal of a leaf, which moves nothing ([Renewal rule](#renewal-rule)); `prepareTransfer`,
+  `prepareClaim`, `signMessage` and every `signFrost` without a renewal context are refused with
   `policy` (reason `unconfirmed-send`), at once and without holding the request back. The same holds while the user
   asked for a current package with `'renew'`, and after a decline the send is unknown again. So a leaf swap with the
   SSP is signed only inside a send the user confirmed with it ("A send that needs a leaf swap" below): a sync
@@ -228,10 +232,11 @@ seed, and only as ciphertext (section "Imported seeds").
   does one that asks for a swap in a send whose confirmation named none.
   Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. The complete list of what the identity
   key signs, and the table of every method the device answers, are in
-  [What the device signs](#what-the-device-signs). `signMessage` signs one message only: the
-  claim message the device built itself, once, in the job the claim was prepared in; every other message, and so
-  every DFX login text, is refused. The rule with the format of the message is its own section,
-  [Claim signature rule](#claim-signature-rule). It always
+  [What the device signs](#what-the-device-signs). `signMessage` signs two messages only: the
+  claim message the device built itself, once, in the job the claim was prepared in, and in the job `address` the
+  register message of the wallet's own Lightning address ("Lightning address" below); every other message, and so
+  every DFX login text, is refused. The rule with the format of the claim message is its own section,
+  [Claim signature rule](#claim-signature-rule). The device always
   refuses the static-deposit methods (`getStaticDepositPublicKey`,
   `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds: they would reveal the deposit secret),
   watchtower recovery, the token methods and `signSparkInvoice` (a signature of the identity key over 32 bytes of the
@@ -291,21 +296,12 @@ seed, and only as ciphertext (section "Imported seeds").
   `claim-answer-too-large` until a later sync claims (`sparkStateSizeError(state)`). The types are
   `WalletSparkSendSizeErrorCode` and `WalletSparkStateSizeErrorCode`. Paying the same amount again as it is does not
   help in either case; a smaller amount may.
-  `signAuthenticationChallenge` only for job `session`, `prepareClaim` only for `claim`, `prepareLightningReceive`
-  (BOLT11) and `signSparkInvoice` (Spark address, sats only) only for a `receive` the user started on this device,
-  `prepareTransfer` only as a leaf swap whose receiver is the pinned SSP identity, and `signFrost` and
-  `signLeafRefundSpend` only inside one of these jobs (a `receive` or `send` job must be one of this device).
-  Public keys (`getIdentityPublicKey`, `getPublicKeyForLeaf`) are answered. `signMessage` is signed only in the job
-  `address`, for the Lightning address below; it refuses every other message. It always refuses the static-deposit
-  methods (`getStaticDepositPublicKey`, `prepareStaticDeposit`, `prepareStaticDepositClaim`, static-deposit refunds:
-  they would reveal the deposit secret), watchtower recovery and token methods, and every call of the Breez signer
-  (its allow-list of derivation paths is empty and never contains `m`, the identity key). On every call that signs
-  bytes the caller chooses with the identity key (`signMessage`, `signAuthenticationChallenge` and the `userStatement`
-  of `prepareStaticDepositClaim`, `startStaticDepositRefund` and `startWatchtowerExitRecovery`) it refuses, under every
-  job, bytes with the title of wallet-api's Spark identity proof and a DFX login text, and on all of them but
+- **Bytes the caller chooses:** on every call that signs given bytes with the identity key (`signMessage`,
+  `signAuthenticationChallenge` and the `userStatement` of `prepareStaticDepositClaim`, `startStaticDepositRefund` and
+  `startWatchtowerExitRecovery`) the device refuses, under every job, a DFX login text, and on all of them but
   `signMessage` every message form of the LNURL server (`isLnurlServerMessage`: bytes that start with `breez-lnurl:`,
-  and the forms from before `v2`). Refusal codes: `policy`, `unknown-method`, `invalid-request`, `locked`. A refusal
-  never signs.
+  and the forms from before `v2`). This comes before the rule of the method itself
+  ([What the device signs](#what-the-device-signs)).
 - **Lightning address (wallet-api `docs/lightning-address.md`):** the wallet's own address `<name>@<domain>`. The
   domain is pinned per environment in the client (`LIGHTNING_ADDRESS_DOMAINS`, chosen by the `env` option of
   `SparkDeviceSession`); an environment without one signs no register message and shows no address. The name is the
@@ -376,7 +372,7 @@ seed, and only as ciphertext (section "Imported seeds").
   device (`parseSparkDestination`: plain Spark address or BOLT11 invoice of the session's network, the two
   destinations wallet-api accepts; a destination of the other network, Lightning addresses, LNURL strings, Bitcoin
   addresses, Spark invoices and BIP-21 URIs are refused, as wallet-api refuses them), creates the send, waits until the sync service has prepared it, and checks the
-  package with `checkSparkSend` before anything is signed: the target equals the confirmed destination; the receiver
+  package with `checkSparkSend` before it is signed: the target equals the confirmed destination; the receiver
   of the transfer is the identity inside the confirmed Spark address, or for Lightning the SSP identity pinned in the
   client for the session's network
   (`SPARK_NETWORKS[network].sspIdentityPublicKey`, from `defaultConfig(network)` of SDK 0.28.3); a BOLT11 amount is read from the
@@ -425,8 +421,9 @@ seed, and only as ciphertext (section "Imported seeds").
      nothing at wallet-api, so a lost answer is asked again, `SPARK_SEND_CREATE_ATTEMPTS` times). 410
      `SparkRequestExpired`: the send is renewed, and what is prepared then needs a new confirmation. Stage
      `swapping`: the sync service runs the swap as sign requests of the send (`prepareTransfer` with the `swap`
-     context, then the claim of the leaves that come back), and `send()` reads the send every second, for up to
-     `timeoutMs` (default `SPARK_SEND_PREPARE_TIMEOUT_MS`), until the package is stored or the send is final.
+     context, then the claim of the leaves that come back), and `send()` waits for the next status ("Waiting for the
+     next status" below), for up to `timeoutMs` (default `SPARK_SEND_PREPARE_TIMEOUT_MS`), until the package is stored
+     or the send is final.
   4. **The package** that follows is checked like every package (`checkSparkSend`, its sign context, its value) and
      signed **without a second question** when its amount and fee are the confirmed ones. Any other package is
      refused, not offered again: `SparkSwapChangedError` (code `spark-swap-changed`, with the confirmed and the new
@@ -472,7 +469,10 @@ seed, and only as ciphertext (section "Imported seeds").
   the same destination and amount with the same send, in whatever state it is. So a lost answer is asked again with
   the same id (the session does that itself, `SPARK_SEND_CREATE_ATTEMPTS` times), and a `send` repeated with the id
   after a failure or a reload takes the send up where it stands: prepared again, checked and confirmed while it is
-  unsigned, only followed once it is signed. It is never signed twice.
+  unsigned, only followed once it is signed. It is never signed twice. With `sendRecords` the id, in upper or lower
+  case, stays bound to that payment on this device: a `send` that names it with another destination, amount, lookup or
+  swap ends with `spark-send-mismatch` before anything is stored or posted, so the first payment can still be continued.
+  Of two such calls at once in one session the first binds the id and runs.
 - **Two ends wallet-api defines, each with its own code:**
   - **429 on `POST send`:** creating a send takes from the budget of the destination check (60 requests per account
     and minute for both together). The request after the last one answers 429 `DestinationRateLimited`, and `send`
@@ -496,7 +496,7 @@ seed, and only as ciphertext (section "Imported seeds").
 - **Confirmation:** `confirm(prepared, approval)` is the confirmation of a send. It answers `true` (sign),
   `false` (decline) or `'renew'` (ask wallet-api for a current package and confirm that one). The handler of the
   confirming click calls `approval.approve()` first: while wallet-api asks for the passkey
-  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs only after
+  (`approval.passkeyRequired`), that opens the passkey prompt inside the click, and the device signs the package only after
   wallet-api took the assertion (stage `verifying`), see
   [Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send).
 - **Renewal:** a package that ran out before the signature (before or while the user decided, or when the confirmation
@@ -521,8 +521,29 @@ seed, and only as ciphertext (section "Imported seeds").
 - **When nothing is renewed:** nothing is renewed once wallet-api holds a signature or may hold one
   (the answer of the signature was lost, or it answered 410 after the signature): such a send is only followed. An invoice whose send is already signed
   throws `SparkSendOpenError` with its `sendId`.
-- **Following:** after the signature `send` reads the send (`GET send/:id`, every second, up to
-  `SPARK_SEND_FOLLOW_TIMEOUT_MS`) and answers `{ send, outcome, final, mayPayAgain }`: `published`; `failed`,
+- **Waiting for the next status:** while a send is prepared, swapped or followed, the device reads it with a long poll,
+  `GET send/:id?waitSeconds=20&knownStatus=<status>` (`SPARK_SEND_WAIT_SECONDS`): wallet-api answers as soon as the send
+  changes, otherwise after `waitSeconds` with the send unchanged. The first read is made at once. The reads run beside
+  the loop of the sign requests and hold nothing of it up, and every answer passes the same checks as before.
+  - **A wallet-api without the long poll** ignores both values and answers at once. After an early answer that shows
+    nothing new the device pauses for a second (`SPARK_REQUEST_POLL_MS`), so it reads once per second. An early answer
+    that shows a change (`status` or `updatedAt`) is followed at once, but never twice in a row.
+  - **While a leaf swap runs** every wait is one second long: the package that follows it keeps the status `prepared`,
+    and wallet-api ends a wait for such a change only when the change comes during the wait.
+  - **Lost answers:** a read without an answer counts as lost after `SPARK_SEND_READ_TIMEOUT_MS` (30 s, longer than the
+    wait). During a leaf swap and while following it is asked again after a second; during the preparation it ends the
+    call with its error, except for a send the user cancelled, whose reads are asked again ("Cancel before the yes"). An
+    answer lost while the page was hidden or offline is always asked again.
+  - **The deadlines hold:** a wait ends a second before `timeoutMs` or `followTimeoutMs` is over, and a read or a pause
+    still running then ends with it. A cancelled send waits up to `SPARK_SEND_CANCEL_CLOSE_MS` instead of `timeoutMs`
+    ("Cancel before the yes").
+  - **Offline** ends a waiting read, and nothing is read until the page is online again. **A hidden page** leaves the
+    read running; when the page is shown again, a new read replaces it.
+  - **The session stops** (`disconnect`, a new `connect`, a lock): a `send()` that waits for its preparation or its swap
+    ends with `spark-session-not-running` and refuses nothing, so the next session lists the send as open. A signed send
+    is still followed, because following only reads.
+- **Following:** after the signature `send` waits for the end of the send (up to `SPARK_SEND_FOLLOW_TIMEOUT_MS`) and
+  answers `{ send, outcome, final, mayPayAgain }`: `published`; `failed`,
   `refused`, `expired` (not paid, a new payment may be made); `unknown` (wallet-api could not tell whether the payment
   went out and settles it later: it must not be paid again); `pending` (signed, still on its way when the wait
   ended). `readSend(id)` reads a send, `followSend(id)` follows one to its end, both for example after a reload;
@@ -536,7 +557,8 @@ seed, and only as ciphertext (section "Imported seeds").
     is never signed, renewed, declined or paid again while it is not final.
   - `takeUp` (`requested`, `prepared` with a `clientRequestId`): `send(sparkSendRequestOfSend(row), confirm)`. The row
     carries everything `send()` needs: `destination`, the amount as it was entered (`amountFiat`, else `amountSats`;
-    none for an invoice without a stored amount) and `clientRequestId`, which makes wallet-api answer the same send.
+    none for an invoice without a stored amount), the swap through DFX it pays (`dfxSwap` of the row, `swap` of the
+    request), if any, and `clientRequestId`, which makes wallet-api answer the same send.
     It is prepared, checked and confirmed again like a new one. `maxTotalSats` is not stored and not needed (the
     confirmation binds the total).
   - `declineOnly`: an unsigned row without `clientRequestId` (a send made without one) cannot be taken up through
@@ -589,6 +611,87 @@ const result = await spark.send(
 if (!result.final) await spark.followSend(result.send.id); // `unknown` and `pending` are never paid again
 await spark.disconnect();
 ```
+
+### Cancel before the yes
+
+An app starts preparing a payment right after the scan, so the user may leave while the send is still checked or
+prepared. `send(request, confirm, { cancelled })` takes the user's cancel as a function the session asks at every step
+until `confirm` answered `true`, and never after that (`useSparkWallet` of `@dfx.swiss/react` passes it for
+`cancelSend()` and for the unmount).
+
+- **What a cancel does:** once `cancelled()` answers `true`, `confirm` is not asked (a confirm step being made ready is
+  not offered, also when making it ready fails; one that is asking counts as answered `false`, whatever it answers),
+  nothing is confirmed at wallet-api and nothing is signed, not even the renewal of a leaf in the job of its send (also
+  not once the call has ended, when it sent a refusal, until a call that is not cancelled takes the send up again or the
+  session ends). The call only closes its send: wallet-api refuses only a prepared send (`POST send/:id/refusal`;
+  `requested` answers 409 `SparkRequestClosed`), so the call keeps reading the send while it is `requested` and refuses
+  it as `user-declined` as soon as it is `prepared`. Only the record of the call's own request id is removed, as
+  for a declined send (a record marked signed always stays, and so does the record while another call of the same
+  request id goes on with it), so a send that stays open is listed decline-only. For a send taken up through
+  `SparkInvoiceSendOpen` the call removes no record, neither its own nor the one of the payment that made the send,
+  whose request id is only wallet-api's word: `sends()` removes them (Retention), and such a send that stays open is
+  listed to take up or decline while the device holds its record.
+  The call ends with
+  `SparkSendCancelledError` (code `spark-send-cancelled`, `sendId` when a send was created), except as the races below
+  name: a read that fails other than with a lost answer ends with that error, a preparation that runs out with
+  `spark-timeout`, and a session that ends or stops meanwhile with `spark-session-not-running` while the call still
+  waits for or reads the send, or with `spark-send-cancelled` once it is `prepared` and being closed; in either case it
+  is not bound to the other key ring, nothing is signed, and no refusal is posted after the stop.
+- **The races:**
+  - cancelled before the send is created, also while its record is written, or during a create that names no send: the
+    call removes no record (an unsigned record of a send that was never created goes with `sends()` after
+    `SPARK_SEND_RECORD_KEEP_MS`, 24 hours, and one stored for a send that is still open stays for it); a send another
+    send holds for the invoice (409 `SparkInvoiceSendOpen`) is not taken up, also when the cancel comes while it is
+    read, and nothing is posted again;
+  - the create answer is still on its way: the send it names is closed as soon as it is prepared, and
+    its record removed; an answer that names another send than the one posted ends the call with `spark-send-mismatch`
+    ("One send, one send id"), nothing is refused, and no record is removed;
+  - a lost create answer: the request is not posted again; the send the lost answer may have stored is looked up by its
+    request id in `GET sends` (`SPARK_SEND_CREATE_ATTEMPTS` reads, one second apart) and closed only when it names what
+    was posted (destination, amount, lookup); no such send there: the call ends cancelled, and a send wallet-api stored
+    all the same stays open with its record; any other refusal of the create: nothing was stored, and the call ends
+    cancelled too; a session that stops meanwhile (see below) ends the lookup (`spark-session-not-running`), and
+    nothing is bound or removed;
+  - a lost read while it waits, and a lost answer of the refusal: asked again (the refusal
+    `SPARK_SEND_CREATE_ATTEMPTS` times, never once this device signed a package of the send meanwhile); any other
+    refusal ends the closing, the record goes all the same (unless another call of the same request id goes on with
+    it, or the send was taken up);
+  - the preparation fails, or the send is refused or expires meanwhile: it is closed already and never renewed;
+  - the preparation runs out: a cancelled send is waited for up to `SPARK_SEND_CANCEL_CLOSE_MS` (5 minutes) from the
+    cancel, beyond `timeoutMs`; then the call ends with `spark-timeout` and the send stays open at wallet-api until it
+    expires there, listed decline-only (a send taken up: to take up or decline, while the device holds its record);
+  - the session stops (`disconnect`, a new `connect`, also with the same key ring, a lock, or a stop by wallet-api): the
+    call stops waiting and posts no refusal from then on, while the send is still `requested` or once it is `prepared`
+    and before its refusal was sent, because a stop is no decision about the payment, and without its key ring the
+    device can no longer read the records of this wallet that would name a package it signed; a refusal already
+    sent is neither withdrawn nor sent again. The record stays, and the next session lists the send as open (take it
+    up or decline it) only when no refusal reached wallet-api;
+  - wallet-api answers the send as signed (for example signed by an earlier call of its request id), also a `prepared`
+    send with a signature the user cancels while asked: it is never refused or unbound, only followed, and the call
+    answers its result; the cancel itself removes no record of it, and the ordinary cleanup at its final result still
+    applies in the same session;
+  - a renewal of the send on its way when the user cancels: after a lost answer the send is read again and refused
+    only once it is read as `prepared`; after any other refusal it is closed as it was read; an answer that names
+    another send ends the call with `spark-send-mismatch` ("One send, one send id"), and no record is removed.
+- **A new `send` while the cancelled one is closing** never takes the cancelled send over. Only a send of the same
+  payment meets the cancelled one: the same request id (`resumeSend`, `retrySend`), or the same invoice, which
+  wallet-api answers with 409 `SparkInvoiceSendOpen` naming the cancelled send. Such a call waits until the close of
+  the cancelled call has ended (the send refused, the close failed, the session stopped or `SPARK_SEND_CANCEL_CLOSE_MS`
+  run out), before it posts its request, or, when the other call was cancelled during its create, after the create
+  answered. When the cancelled call has ended already and the send the 409 names reads `refused` or `failed`, unsigned,
+  there is nothing to wait for. Then it posts again (for a send read closed at most until `SPARK_SEND_CREATE_ATTEMPTS`
+  requests are used up; `SparkRequestClosed` then) and goes on with what wallet-api answers: a send of its own for the
+  invoice; for the same request id the closed send, which ends `refused`, `mayPayAgain`, or, when the refusal did not go
+  through, the send still `prepared`, shown and confirmed like any send taken up. The new call can be cancelled itself
+  while it waits: it stops waiting, and nothing is posted, asked or signed for it; a send its create answered before
+  goes the way of any cancel, with one read first (refused once `prepared`, also as answered when that read does not
+  return, only followed when signed). When the session stops during the wait (also when it is started again, for
+  another key ring or with the same one), it stops waiting and ends `spark-session-not-running`, and nothing is posted,
+  asked or signed for it. The request id matches in any case. A send of another payment starts at once and never waits
+  for a cancelled one.
+- **From the yes on** (`confirm` answered `true`) the cancel is no longer asked: the payment is confirmed, signed and
+  followed as before. The rules on signed marks, bindings, request ids and records are unchanged: a send this device
+  signed, or may have signed, is never refused, only followed.
 
 ### Claim signature rule
 
@@ -975,9 +1078,9 @@ signer was asked for does, whatever became of it. No other job moves leaves away
 - **A timelock renewal the device cannot rebuild.** The SDK renews a leaf whose refund timelock runs low, or which
   came back from a failed Lightning payment (`timelock_manager.rs`), with `signFrost` jobs over new node
   transactions and refunds. The device signs the four kinds of SDK 0.28.3 under the
-  [Renewal rule](#renewal-rule); a renewal without its context, of another kind or shape, or in a send the user has
-  not confirmed is refused, and such a leaf stays unspendable (not lost) until it is renewed. The list is in that
-  section ("What stays refused").
+  [Renewal rule](#renewal-rule); a renewal without its context, of another kind or shape, or in a job that gets none is
+  refused, and such a leaf stays unspendable (not lost) until it is renewed. A send of this device gets its renewals
+  also before the user confirmed it. The list is in that section ("What stays refused").
 - **The refund fee ladder** (`sign_refund_ladder`): `signLeafRefundSpend` is refused; the SDK keeps the anchored
   refund then. The ladder of a renewed direct node transaction stays off as well ([Renewal rule](#renewal-rule)).
 - **An update of the SDK or of the operators that changes a refund by one byte.** The device then computes other
@@ -987,8 +1090,10 @@ signer was asked for does, whatever became of it. No other job moves leaves away
 
 Owner decision D of 2026-12-15, binding: **the device signs the renewal of a leaf only when it has itself built
 every transaction of it, with the builder of the refund hashes, and each of them stays with the wallet's own key: no
-other receiver, and the value unchanged but for the fee the SDK takes off a direct transaction. Each hash is signed
-once. No confirmation of the user is needed. Everything else stays refused.** The code is `buildSparkRenewal` and
+other receiver, and the value unchanged but for the fee the SDK takes off a direct transaction. No confirmation of the
+user is needed. Everything else stays refused.** No request gets a hash signed twice; across requests one signer signs
+the same hash of a leaf at most five times as long as the device keeps its count: it counts 4096 hashes, and beyond them
+it forgets the one signed longest ago, which can then be signed again ("A bounded repeat" below). The code is `buildSparkRenewal` and
 `sparkRenewalSighashes` (`src/spark/device/spark-renewal.ts`), `buildSparkNodeTxs` (`spark-refund-tx.ts`),
 `decodeWalletSparkRenewContext` of `@dfx.swiss/core`, and `handle` and `renewalHashes` of `SparkDeviceSession`; the
 tests are `src/__tests__/spark/spark-renewal.test.ts` (every byte against the SDK), `spark-renewal-rule.test.ts` and
@@ -1062,7 +1167,7 @@ request is refused with `policy`):
 - its own signer answers a public key for the leaf (`renew-own-key`);
 - every FROST job of the request is the hash of one of the transactions the device built, for the leaf id the key
   is derived from and for the leaf's verifying key, without an adaptor, no hash twice (`renew-hash`), and none the
-  device's signer has signed five times already (`renew-replay`; "A bounded repeat" below);
+  device counts as signed five times already (`renew-replay`; "A bounded repeat" below);
 - the request comes in a sync (job `claim`) or in the job of a send this device started or took up (`renew-job`;
   a receive and the session job get none). In a send it is answered also before the user's confirmation, the one
   request besides the public keys that is: SDK 0.28.3 renews the leaves it selects for a package while it prepares
@@ -1122,11 +1227,13 @@ forgotten. Within one request no hash comes twice.
 - A kind the SDK does not take for the timelocks of the leaf, and any kind a later SDK adds.
 - A leaf whose node transaction does not spend output 0 of the parent it names, a parent or node with more than one
   input, a parent of another value than the leaf, and timelocks that are no Spark sequences.
-- A renewal in the job `session`, in a receive, and in a send the user has not confirmed. The SDK renews the leaves
-  it reserves for a payment before the user is asked; when the sync before did not renew them already, that send
-  fails and works after the next sync.
+- A renewal in the job `session`, in a receive, in a send this device does not know (also one the user declined), and
+  in a send the user cancelled before the yes ([Cancel before the yes](#cancel-before-the-yes)). A send that only
+  waits for the user's confirmation gets it (`renew-job` above).
 - A share with an adaptor, with another derivation than the leaf's signing key, or for another verifying key.
-- A hash its signer has signed five times, until the signer is opened anew.
+- A hash of a leaf its signer has signed five times, as long as the device keeps that count: until the signer is opened
+  anew, or until the hash is the one signed longest ago and a further one exceeds the 4096 the device counts. It can
+  then be signed again ("A bounded repeat" above).
 - **The fee ladder.** With the ladder on, the SDK signs further versions of the renewed direct node transaction
   with higher fees (`DirectNodeLadderRung` jobs of `renew_refund`, `direct_node_ladder_txs`), which pay less than
   955 sats under the leaf's value to the leaf's script; the device builds none of them, and `signLeafRefundSpend`
@@ -1181,7 +1288,7 @@ through. What the forged claim yields then goes to the pinned operators only, en
 
 ### What the device signs
 
-**The identity key** signs exactly four things, and nothing else:
+**The identity key** signs exactly five things, and nothing else:
 
 | #   | What                                                                    | Where                                                                                            | Rule                                                                                                       |
 | --- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
@@ -1189,6 +1296,7 @@ through. What the forged claim yields then goes to the pinned operators only, en
 | b   | a validated login challenge of an operator or the SSP, of this identity | sign request `signAuthenticationChallenge`, job `session`                                        | [Login challenge rule](#login-challenge-rule)                                                              |
 | c   | the device's own identity proof                                         | the device's foreground flow (`signSparkIdentityProof`), never a sign request                    | "Identity proof" above                                                                                     |
 | d   | the signatures inside the transfer packages it built                    | inside `prepareTransfer`: the SDK's signer signs the package it builds (`transferUserSignature`) | only inside a confirmed send: its package, or the leaf swap with the pinned SSP the user confirmed with it |
+| e   | the register message of the wallet's own Lightning address              | sign request `signMessage`, job `address`                                                        | "Lightning address" above                                                                                  |
 
 In (d) the signed bytes are built by the SDK's signer itself (`prepare_transfer`,
 `crates/spark/src/signer/spark_signer_adapter.rs` of SDK 0.28.3): per leaf the leaf id, the transfer id and the
@@ -1219,11 +1327,11 @@ yet, only the two public-key methods and the renewal of a leaf (`signFrost` with
 | `getIdentityPublicKey`        | all                              | no argument                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | public data                                                                  |
 | `getPublicKeyForLeaf`         | all                              | one leaf id                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | public data                                                                  |
 | `signAuthenticationChallenge` | `session`                        | the bytes are a login challenge in its one encoding, issued to this session's identity key, with a timestamp within 300 s of the device clock; no identity-proof title                                                                                                                                                                                                                                                                                                                                               | who issued the challenge                                                     |
-| `signMessage`                 | `claim`, `send`                  | the bytes equal the open claim the device built itself, in the job it was prepared in, once                                                                                                                                                                                                                                                                                                                                                                                                                          | whether the transfer exists                                                  |
+| `signMessage`                 | `claim`, `send`, `address`       | the bytes equal the open claim the device built itself, in the job it was prepared in, once; in `address` the register message of the own Lightning address                                                                                                                                                                                                                                                                                                                                                          | whether the transfer exists                                                  |
 | `prepareClaim`                | `claim`, `send`                  | the shape of the request; exactly the pinned operators and threshold; no leaf the device knows the wallet to hold ([Held leaf rule](#held-leaf-rule)); a sign context for exactly its leaves, from which the device builds refunds to the wallet's own keys                                                                                                                                                                                                                                                          | the transfer id, leaves held before this `connect`, that the leaves exist    |
 | `prepareTransfer`             | `send`                           | the receiver is the pinned SSP of the session's network; exactly the pinned operators and threshold; a confirmation of the user that named a swap, and one swap per confirmation; a sign context for exactly its leaves; leaves worth exactly the confirmed swap value, a minimal set of at most `SPARK_SWAP_MAX_SATS` ([FROST rule](#frost-rule))                                                                                                                                                                   | that the SSP returns the value                                               |
 | `prepareLightningReceive`     | `receive` (BOLT11, started here) | exactly the pinned operators and threshold; at most `SPARK_MAX_RECEIVE_PREPARATIONS` (3) calls of the signer per receive                                                                                                                                                                                                                                                                                                                                                                                             | nothing is signed; a preimage is split                                       |
-| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a transaction of the renewal the device built from that context, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it signed before ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
+| `signFrost`                   | `claim`, `receive`, `send`       | every job: `adaptorV2` false; derivation `signingLeaf`; leaf, hash and verifying key are a hash the device computed itself in this job and has not signed yet; an adaptor only on the cpfp refund of a leaf swap ([FROST rule](#frost-rule)). With a context (`claim`, `send`): every job is the hash of a renewal transaction the device built from it, which pays the leaf's own script or the wallet's own key of the leaf; no adaptor; no hash it still counts as signed 5 times ([Renewal rule](#renewal-rule)) | the operators' commitments; that the leaf exists (a false one moves nothing) |
 
 For `signFrost` the job `receive` is listed because the job is not refused as such; no request of a receive names a
 leaf, so nothing is signed there. The transfer of a send the user confirmed is not a sign request: the device signs
@@ -1391,6 +1499,9 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   `uriAmountSats`), and the app shows that receiver in full and chooses the path by it: an LNURL-pay or a Lightning
   address only through a lookup of the DFX API with the direct check (D1) or the device's own fetch (D2), never as a
   plain destination.
+  `openCryptoPay` of the answer is taken only for a link the device reads as an OpenCryptoPay link itself: on the DFX
+  API host of `env`, `/v1/lnurlp/pl_…`, `/v1/lnurlp/plp_…`, `/v1/plp` or `/v1/paymentLink/payment`. Any other text
+  marked with it is a mismatch (`kind`).
 - Inside the signer: `send({ destination, scanned })` (`sendDestination` of `useSparkWallet` passes the scanned text)
   runs `checkSparkScannedSend` before anything is created: the destination must be the invoice or Spark address the
   device reads in `scanned` (or the `lightning` value of a scanned BIP-21 URI), never a text it reads as an LNURL or a
@@ -1419,17 +1530,25 @@ does not take that answer's word for it: it reads the scanned text itself and pa
   (`followSend`, `readSend`). The mark holds by request id and by send id: a send taken over from another request id
   (`SparkInvoiceSendOpen`) is refused as well, before it is renewed, confirmed or signed.
 - One send, one send id: a send is worked on under exactly the id wallet-api created (or the device took up) for it.
-  An answer of a renewal, a read or a confirmation that names another send ends the send unsigned, refused
-  (`spark-send-mismatch`, `mismatch` `send`), so no other send is ever confirmed or signed on the user's yes. The yes is
-  used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second package,
-  no leaf swap and no new yes of the same send.
+  The answer of a create must name the request id and the payment that were posted (destination, amount, lookup).
+  Otherwise the call ends with `spark-send-mismatch` (`mismatch` `send`): that send is neither bound nor refused, and no
+  record is removed. A send answered as signed under the posted request id is only followed. Before the signature, an
+  answer of a renewal, a read or a confirmation that names another send ends the call with `spark-send-mismatch`
+  (`mismatch` `send`), the send unsigned and refused when it is prepared, so no other send is ever confirmed or signed
+  on the user's yes. A send taken up whose first renewal names another send is left as it is, not refused. While a
+  signed send is followed (`send`, `followSend`), such an answer is ignored and the send is read again until the
+  deadline (`pending` then), so the call never ends with an error that says nothing was signed after the signature. The
+  yes is used up by the package it signed: it still covers the FROST shares of that package's refunds, but no second
+  package, no leaf swap and no new yes of the same send.
 - Retention: a record goes when its send is final (`send`, `readSend`, `followSend`, `sends`), when
   it is declined, an unsigned record a day after wallet-api stopped listing it (`SPARK_SEND_RECORD_KEEP_MS`), and every
   record at the latest a week after its last activity (stored or signed; `SPARK_SEND_RECORD_MAX_MS`), whatever
-  wallet-api lists. After that week a signed send that wallet-api still lists unsigned is decline-only without the
-  `deviceSigned` warning (its invoice has long run out). `forgetSparkSendRecords(store)` removes the records of every
-  wallet on the device (an index `spark-send-records` names the wallets); the app calls it at the sign-out and when
-  the user switches to another passkey on the device, not at the idle lock, after which the same wallet resumes.
+  wallet-api lists. A `send` that ends after its session stopped, or that took up a send of another payment
+  (`SparkInvoiceSendOpen`), removes no record: `sends()` does, by the same rules. After that week a signed send that
+  wallet-api still lists unsigned is decline-only without the `deviceSigned` warning (its invoice has long run out).
+  `forgetSparkSendRecords(store)` removes the records of every wallet on the device (an index `spark-send-records` names
+  the wallets); the app calls it at the sign-out and when the user switches to another passkey on the device, not at the
+  idle lock, after which the same wallet resumes.
 
 ### Spark network
 
@@ -1521,7 +1640,8 @@ parent of its own host, so code served below `app.dfx.swiss` could request the P
 The Bitcoin column is the receive and change network of the DFX API passkey path (`PasskeyAuth`). Linking a Bitcoin
 address, and the Bitcoin login address, stay on mainnet BIP-84 receive index 0 in every environment. The API verifies
 only a mainnet address, so a testnet receive address cannot be linked. The wallet-api wallet does not use this column;
-its network follows the next section.
+its network follows the next section. Nor does it use the EVM column: outside PRD its EVM payments run on simulated
+chains (section [EVM transactions](#evm-transactions)).
 
 ```typescript
 import { RP_IDS, SIGN_MESSAGE_PREFIX, WALLET_NETWORKS } from '@dfx.swiss/wallet';
@@ -1582,8 +1702,12 @@ A local build can use a local Bitcoin regtest chain: HRP `bcrt`, coin type `1'`,
 `m/84'/1'/0'/1/i` (the derivation v1 labels are unchanged). Regtest is for local development and isolated tests, so it
 is gated per environment: only LOC is enabled by default (`DEFAULT_REGTEST_ENVS`), PRD is always refused, and an app
 build may pass its own list with `regtestEnvs`. A DEV or STG build admits regtest only through such a list, for a
-regtest experiment of its own (the Waystone wallets below run on DEV's regtest node and need `regtestEnvs` naming
-`dev`); the network of the wallet-api wallet is never regtest in a hosted environment.
+regtest experiment of its own. A list opens regtest for everything it is passed to, so an app that names `dev` or `stg`
+for `WaystoneTripleWallet` alone passes that list to nothing else. The network of the wallet-api wallet is never regtest
+in a hosted environment. The sole
+exception to the refusal of regtest on PRD is no Bitcoin regtest ring: `WaystoneTripleWallet` below, which derives keys of
+the Waystone test network only, has a gate of its own and opens on DEV, STG and PRD where `regtestEnvs` names the
+environment. The rule is about regtest alone: rings of testnet4 and Mutinynet pass no such gate in any environment.
 
 The example below is the deprecated direct route (`EsploraClient` / `walletData`, local PSBT build). New code sends
 through `BitcoinSend` on wallet-api, see [Passkey wallet on wallet-api](#passkey-wallet-on-wallet-api).
@@ -1622,144 +1746,148 @@ history and broadcasts through the backend Esplora forward (`walletData/esplora/
 DEV/LOC through a user-configured endpoint that `EsploraClient` calls directly from the browser (HTTPS with CORS;
 plain HTTP only on `localhost`). `BitcoinSend` does not use that route: account (balance, UTXOs, history), fees,
 prepare and submit (broadcast) go through wallet-api (`/v1/wallet/bitcoin/:blockchain/*`) in every environment —
-`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. PRD has no regtest at
-all.
+`Bitcoin`, or `BitcoinMutinynet` in testnet mode, on DEV, STG and PRD, `BitcoinRegtest` on LOC. On PRD these
+endpoints never answer for `BitcoinRegtest`, with one exception: the payment confirmation of a Waystone prepare, which
+names `BitcoinRegtest` as its chain (`WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN`, below).
 
-## Waystone / P2MR regtest experiment
+## Waystone test network
 
-An experiment with the output type of the Waystone proposal
-([Delving Bitcoin](https://delvingbitcoin.org/t/waystone-bitcoin-cryptography-upgrade-proposal/3789)): Pay-to-Merkle-Root,
-BIP-360 version 0.13.0 at `bitcoin/bips@01b72c1d9261c9c8fef2708387824180c217ee4f` (`P2MR_SPEC`). It runs only where
-wallet-api offers it (its switch `waystoneRegtest`, `features.waystoneRegtest` of `GET /v1/wallet/config`) and only in an
-environment that admits regtest; PRD is refused in code whatever the lists say.
+The wallet glue for Waystone. The standard and all its details are defined by waystone.info alone:
+<https://waystone.info/standard/>. This package follows it and defines no rule, version or chain parameter of its own.
+The code that applies it is `@dfx.swiss/waystone`; this package re-exports what an app shows (`WAYSTONE_SPECS`,
+`WAYSTONE_PROPOSAL_URL`, `WAYSTONE_UNSUPPORTED`). Waystone is a test network: its rules are drafts and not active Bitcoin
+consensus, and its coins have no value. Never send bitcoin to one of these addresses.
 
-What it does (`WaystoneRegtestExperiment.run()`):
+Everything here runs only while wallet-api reports its switch `waystoneRegtest` on (`features.waystoneRegtest` of
+`GET /v1/wallet/config`), and each only in its environments. `WaystoneTripleWallet` opens on DEV, STG and PRD, and only
+where the app names the environment in `regtestEnvs`; without a list it opens nowhere. `WaystoneLiveWallet` and
+`WaystoneRegtestExperiment` follow the regtest rule above: without a list they run on LOC alone (`DEFAULT_REGTEST_ENVS`),
+with one in the environments it names, and on PRD they are refused in code whatever the list says.
 
-1. It makes a disposable secp256k1 key from the CSPRNG. The key is never derived from the wallet seed, never stored and
-   never sent, and it is zeroed when the run ends. The experiment needs no key of the wallet, so a password session and
-   a PRF session run it alike.
-2. wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answers the P2MR output of a two-leaf tree over the key's
-   x-only public key (`<key> OP_CHECKSIG`, and `144 OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version
-   0xc0) and an unsigned spend of a synthetic output that is not on any chain.
-3. The device computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when
-   wallet-api's answer is exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`).
-4. It checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and
-   has wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`). Nothing is broadcast; there is no route for
-   it.
+### Which wallet-api the wallets work with
 
-`runWaystoneOfflineDemo({ config, env, keyType })` is the wallet's entry to the experimental offline Waystone signing
-demo (`signWaystoneDemo` of `@dfx.swiss/waystone`, labelled `experimental-offline-demo`, no interoperability or
-consensus claim, assumptions in `WAYSTONE_DEMO_ASSUMPTIONS`): it runs only while `config` (`GET /v1/wallet/config`)
-reports wallet-api's switch `waystoneRegtest` on (an absent switch or config is off, `waystone-feature-disabled`), only
-in environments with regtest, makes fresh synthetic keys from the CSPRNG for each run and zeroes them afterwards; it
-makes no request.
+`WAYSTONE_RULES_VERSION` is a copy of the rules version that waystone.info names. wallet-api names its own as
+`rulesVersion`. The two wallets below send `WAYSTONE_RULES_VERSION` in every registration and prepare, and compare the
+`rulesVersion` of every answer with it. A wallet-api that answers another one, or none, has no Waystone for them: the call fails with `waystone-node-unavailable`,
+the same code as for 503 `WaystoneNodeUnavailable`, which an app shows as "not available" and not as an error. `address()`
+reads the account before it registers, so nothing is registered, signed or submitted at such a wallet-api. `send` fails
+with the same code while the account it reads names its `node` as anything but `ok`: nothing is confirmed or signed then. A
+submit whose answer does not name the expected `rulesVersion` is an open outcome (below). `WaystoneRegtestExperiment` reads
+it from the prepare answer in the same way. Entries with a lower `rulesVersion` in `payments`, `faucet.requests` and
+`welcomeGrant` are history: their chain has ended.
 
-`WaystoneLiveWallet({ api, env, regtestEnvs, config, keyType })` is the live regtest path of the same demo leaf
-(experimental rules on wallet-api's isolated regtest node, not Bitcoin consensus). It refuses to be made while
-`config` does not report the switch `waystoneRegtest` on (`waystone-feature-disabled`) or the environment admits no
-regtest (`waystone-regtest-unavailable`, always on PRD), before it makes a key. It then makes disposable keys from the
-CSPRNG (never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the
-wallet, so a password session and a PRF session use it alike. All requests go to wallet-api (`WalletApi`, routes
-`/v1/wallet/waystone/regtest/live/*`):
+A submit has three outcomes, and none is guessed:
 
-- `address()` registers its P2MR address (`ownAddress`: leaf 0 the demo leaf `<flag || key> OP_CHECKSIG`, leaf 1 the
-  same after `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, both leaf version 0xc2) with key type and public key and answers
-  `{ address, scriptPubKey, keyType }`; an answer of wallet-api with another address, scriptPubKey or key type is
-  `waystone-live-address-mismatch`;
-- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
-  answers wallet-api's account unchanged (`WaystoneLiveAccount`: coins, faucet budget and requests, payments, the
-  node's state; amounts in sats);
-- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
-  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`), has wallet-api prepare the
-  payment and checks it before it signs anything: it spends only coins of the own address that the account lists,
-  pays exactly the destination and the change to the own address, the fee is at most `WAYSTONE_LIVE_MAX_FEE_SATS`
-  (1000), and every input reveals the own leaf 0 with its control block under the own key version and SIGHASH_ALL;
-  otherwise `waystone-live-prepare-mismatch` and nothing is signed. It signs each input with `signWaystoneDemoInput` of
-  `@dfx.swiss/waystone`, checks every witness with `checkWaystoneDemoInput` (a refusal is also
-  `waystone-live-prepare-mismatch`) and submits; it answers `{ paymentId, txid, status: 'queued' }`.
+- **sent**: the answer names the expected `rulesVersion`, a `paymentId`, `status` `queued` and exactly the txid the device signed;
+- **refused, nothing sent**: wallet-api itself refused it, a 4xx with its error code or 503 `WaystoneNodeUnavailable`;
+- **open**, `waystone-live-submit-unknown`: everything else, such as a lost connection, another 5xx, 408, an error without
+  a code of wallet-api, an incomplete answer or another txid, and an error whose status is malformed or whose body names
+  another `statusCode` than the HTTP status (`ApiException.statusConflict`, with the HTTP status in `httpStatus`). 409 `WaystonePrepareUsed` belongs here as well: a payment of
+  this prepare is queued already. The payment may be sent, so an app says that its state is open, points to `payments` of
+  `account()`, and never says that nothing was sent. The wallets never submit again by themselves.
 
-`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
-`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
-`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503
-`WaystoneNodeUnavailable`), `waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`),
-`waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
-`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
-`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410,
-also 404 `WaystonePrepareNotFound`), `waystone-live-prepare-used` (409), `waystone-live-submit-refused` (400
-`WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`), `waystone-live-prepare-mismatch`,
-`waystone-live-disposed`, and `waystone-request-failed` for anything else (also a key type the demo does not have).
-The types `WaystoneLiveAccount`, `WaystoneLiveAddress`, `WaystoneLiveFaucet`, `WaystoneLiveFaucetEntry`,
-`WaystoneLivePayment`, `WaystoneLiveUtxo`, `WaystoneLiveSendResult`, `WaystoneLiveKeyType` and
-`WaystoneLiveErrorCode` are exported from the package root. It never sends `stableAddress`, so a disposable address
-gets no welcome grant.
+Of the key types of the standard, both wallets use one only, the one that needs all three signatures
+(`WAYSTONE_TRIPLE_KEY_TYPE`), in a single leaf; the form of the key, the address and the signature is in the
+[standard](https://waystone.info/standard/). SHRINCS signs statelessly only, because a wallet on several devices cannot
+guarantee that a counter is never used twice.
 
-`WaystoneSharedWallet({ api, keys, env, regtestEnvs, config, confirmPayment, keyType })` is the wallet's own, stable
-identity on the same shared DEV network (version `WAYSTONE_SHARED_VERSION`, `waystone-shared/v1`): one key type
-(`secp521r1`) and one P2MR address per wallet. Its key comes from the unlocked `KeyRing`'s BIP-39 seed by
-`WAYSTONE_SHARED_V1` (HKDF-SHA-512 with salt `dfx.swiss/waystone-shared/hkdf/v1` and info `regtest|secp521r1|0`, 128
-bytes, reduced to a P-521 scalar with `mapHashToField` of `@noble/curves`; vectors in
-`src/__tests__/fixtures/waystone-shared-v1.json`, frozen like the other derivations), so the address is the same after a
-lock and unlock, a reload and a recovery of the same wallet, differs from wallet to wallet, and is independent of every
-key of the ring's chains. The secret key exists only while a payment is signed and is wiped right after; the object keeps
-the public key, the address and the ring. It refuses to be made outside `WAYSTONE_SHARED_ENVS` (`dev` only) or where
-regtest is not allowed (`waystone-shared-unavailable`, always on PRD), while the switch `waystoneRegtest` is off
-(`waystone-feature-disabled`), for another key type (`waystone-shared-key-type`), without `api` or `confirmPayment`
-(`waystone-request-failed`) and for a wiped ring (`waystone-shared-locked`). Once the ring is wiped (the lock) or after
-`dispose()` every call fails with `waystone-shared-locked`.
+### `WaystoneTripleWallet`
+
+`WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
+identity on the shared test network: one address per wallet, the same after a lock and unlock, a reload and a recovery.
+There is no key-type option (another type given anyway is `waystone-triple-key-type`).
+
+Its three keys come from the ring's BIP-39 seed by the frozen derivation `WAYSTONE_TRIPLE_V2` (`WAYSTONE_TRIPLE_VERSION`,
+`waystone-triple/v2`): HKDF-SHA-512 with salt `dfx.swiss/waystone-triple/hkdf/v2` and one info per key
+(`regtest|secp256k1+secp521r1+shrincs|secp256k1|0`, `...|secp521r1|0`, `...|shrincs-seed|0`), the first two reduced to
+scalars with `mapHashToField`, the third the 48-byte SHRINCS seed. `scripts/waystone-triple-v2-kat.py` computes the vectors
+independently (`src/__tests__/fixtures/waystone-triple-v2.json`). No key of a real chain is used.
+
+What changed for an existing wallet: its seed and its three secret keys stayed the same, but the encoding of the public
+key did not, so its address changed once. The address before belongs to the ended chain, and its coins stay there.
+
+`open()` is asynchronous because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`. It refuses
+outside `WAYSTONE_TRIPLE_ENVS` (`dev`, `stg`, `prd`) or where `regtestEnvs` does not name `env`
+(`waystone-triple-unavailable`), while the switch is off (`waystone-feature-disabled`), without `api` or `confirmPayment` (`waystone-request-failed`), for a wiped
+ring, also one wiped meanwhile (`waystone-triple-locked`), when the module does not instantiate
+(`waystone-triple-shrincs-unavailable`) and when `signal` aborts (`waystone-triple-aborted`); nothing is derived then.
+Every secret exists only during one synchronous call and is wiped right after; the object keeps the public key, the
+address, the module and the ring. Once the ring is wiped (the lock) or after `dispose()` every call fails with
+`waystone-triple-locked`.
 
 - `address()` registers the address with `stableAddress: true` (wallet-api creates a new account's once-only welcome
   grant then) and answers `{ address, scriptPubKey, keyType, welcomeGrant }`, `welcomeGrant` `null` without one; call it
   on every open of the wallet;
-- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address;
-- `send({ destination, amountSats })` checks the prepared payment as `WaystoneLiveWallet` does, then asks the
-  established payment confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain`
-  `BitcoinRegtest` (`WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus
-  `version`, `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
+- `account()` answers wallet-api's account unchanged, `waystone-live-address-mismatch` when it lists another address or
+  key type;
+- `send({ destination, amountSats })` takes only a regtest P2MR address (`waystone-live-destination-invalid`) and whole
+  sats of at least `WAYSTONE_LIVE_MIN_AMOUNT_SATS` (1000, `waystone-live-amount-invalid`). It has wallet-api prepare the
+  payment and checks it before anything is signed: at most 8 inputs, only coins of the own address that the account
+  lists, exactly the destination and the change to the own address, a fee of at most max(1000 sats, 2 sat/vB
+  (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size, `waystoneTripleSignedVsize`), the own leaf and control
+  block, the wallet's own key type and hash type, and every amount a whole, not negative and exact number of sats that adds up;
+  otherwise `waystone-live-prepare-mismatch`. Then it asks the established payment
+  confirmation: `confirmPayment(payment)` gets a `ConfirmableBitcoinPayment` with `blockchain` `BitcoinRegtest`
+  (`WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN`), the `prepareId` and the txid computed on the device, plus `version`,
+  `from`, `destination`, `amountSats`, `feeSats` and `changeSats` for the review screen. So
   `(p) => walletApiAuth.transactionConfirmation(token, p, credentialId)` and `emailPasswordConfirmer(...)` serve as the
-  gate unchanged (`confirm/begin` of `BitcoinRegtest` for that `prepareId`). It answers the standard confirmation
-  (`WalletTransactionConfirmation` or `WalletEmailTransactionConfirmation`), which goes with `waystoneLiveSubmit`, or
-  `undefined` only while `config` reports `transactionPasskeyConfirmation` off. A rejection or cancelled ceremony,
-  `undefined` while the switch is on, or an answer that is no confirmation is `waystone-shared-confirmation-refused`, and
-  nothing is signed. It then signs, checks every witness and submits; it answers `{ paymentId, txid, status,
-confirmedTxid }`. wallet-api's refusal of the confirmation (`TransactionConfirmationRequired`,
-  `TransactionConfirmationInvalid`) is `waystone-shared-confirmation-rejected`, another txid than the confirmed one
-  `waystone-shared-txid-mismatch`. There is no faucet call.
+  gate unchanged. It answers the standard confirmation, which goes with the submit, or `undefined` only while `config`
+  reports `transactionPasskeyConfirmation` off; a rejection, a cancelled ceremony, `undefined` while the switch is on, or
+  an answer that is no confirmation is `waystone-triple-confirmation-refused`, and nothing is signed. It then signs every
+  input with all three keys, checks every witness by the rules of the drafts and that the txid is unchanged, submits, and
+  answers `{ paymentId, txid, status, confirmedTxid }`. wallet-api's refusal of the confirmation is
+  `waystone-triple-confirmation-rejected`.
 
-Its codes (`WaystoneSharedErrorCode`) are those above and the codes of `WaystoneLiveWallet` except
-`waystone-faucet-limited` and `waystone-live-disposed`. `dispose()` drops the object's only reference to the ring.
+A PRF session and a password session open the same ring and get the same identity; no key of the secrets slot is needed.
+Its codes are `WaystoneTripleErrorCode`: those above and the codes of `WaystoneLiveWallet` except
+`waystone-faucet-limited` and `waystone-live-disposed`.
 
-`WaystoneTripleWallet.open({ api, keys, env, regtestEnvs, config, confirmPayment }, { signal })` is the wallet's stable
-identity of the DFX test network v2 on the shared DEV network (version `WAYSTONE_TRIPLE_VERSION`, `waystone-triple/v2`),
-the one the app uses in place of `WaystoneSharedWallet`: one key type only, `secp256k1+secp521r1+shrincs` (flag 0xa7 of
-`@dfx.swiss/waystone`, all three signatures required), one P2MR address of a single leaf per wallet. There is no
-key-type option (another type given anyway is `waystone-triple-key-type`) and no path to the keys of version 1, whatever
-wallet-api holds for the account; coins of the version 1 address stay there. Its three keys come from the ring's BIP-39
-seed by `WAYSTONE_TRIPLE_V2`, beside the frozen version 1: HKDF-SHA-512 with salt `dfx.swiss/waystone-triple/hkdf/v2`
-and one info per key (`regtest|secp256k1+secp521r1+shrincs|secp256k1|0`, `...|secp521r1|0`, `...|shrincs-seed|0`), the
-first two reduced to scalars with `mapHashToField`, the third the 48-byte SHRINCS seed (vectors computed independently
-by `scripts/waystone-triple-v2-kat.py` in `src/__tests__/fixtures/waystone-triple-v2.json`). `open()` is asynchronous
-because it loads the SHRINCS WebAssembly module embedded in `@dfx.swiss/waystone`; it refuses as the constructor of
-`WaystoneSharedWallet` does (codes `waystone-triple-*`), `waystone-triple-shrincs-unavailable` when the module does not
-instantiate, `waystone-triple-locked` when the ring is wiped meanwhile and `waystone-triple-aborted` when `signal`
-aborts; nothing is derived then. Every secret (the three keys, the SHRINCS seed and secret key) exists only during one
-synchronous call and is wiped right after; the object keeps the public keys, the address, the module and the ring.
+### `WaystoneLiveWallet`
 
-`address()`, `account()` and `send()` work as for `WaystoneSharedWallet`, with these differences: `address()` registers
-the key type `secp256k1+secp521r1+shrincs` and the 146-byte public key (secp256k1 || secp521r1 || SHRINCS);
-`account()` also refuses an account of another key type; `send()` accepts a prepare of at most 8 inputs whose fee is
-at most max(1000 sats, 2 sat/vB (`WAYSTONE_TRIPLE_MAX_FEE_RATE_SAT_VB`) of the exact signed size,
-`waystoneTripleSignedVsize`), signs every input with all three keys, checks every witness with the node's rules and
-that the txid is unchanged, and only then submits. The payment confirmation is the same gate, with `version`
-`waystone-triple/v2`. A PRF session and a password session open the same ring and get the same identity; no key of the
-secrets slot is needed. Its codes are `WaystoneTripleErrorCode`.
+`WaystoneLiveWallet.open({ api, env, regtestEnvs, config })` is the same path with disposable keys on wallet-api's
+isolated regtest node, with a faucet. It refuses while the switch is off (`waystone-feature-disabled`) or the environment
+admits no regtest (`waystone-regtest-unavailable`), before it makes a key. It then makes the three keys from the CSPRNG
+(never from the wallet seed), keeps them only in memory and zeroes them on `dispose()`; it needs no key of the wallet, so a
+password session and a PRF session use it alike.
 
-All P2MR, spend and signing logic, its vectors and the demo's assumptions are in `@dfx.swiss/waystone`
-([its README](../waystone/README.md)); this package holds only the glue above and re-exports the constants an app shows
-(`P2MR_SPEC`, `WAYSTONE_UNSUPPORTED`, `WAYSTONE_DEMO_KEY_TYPES`, `WAYSTONE_DEMO_ASSUMPTIONS`).
+- `address()` registers its address (`ownAddress`) and answers `{ address, scriptPubKey, keyType }`; it never sends
+  `stableAddress`, so a disposable address gets no welcome grant;
+- `faucet()` asks wallet-api's faucet for regtest coins and answers `{ requestId, status: 'queued' }`; `account()`
+  answers wallet-api's account unchanged (`WaystoneLiveAccount`);
+- `send({ destination, amountSats })` checks and signs as `WaystoneTripleWallet` does, without a confirmation, and
+  answers `{ paymentId, txid, status: 'queued' }`.
 
-Errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
-`waystone-feature-disabled` (wallet-api's switch is off), `waystone-prepare-mismatch`, `waystone-request-failed`,
-`waystone-demo-invalid-key-type`, `waystone-demo-failed`.
+`faucet()` and `send()` before a successful `address()` fail with `waystone-live-no-address`, every call after
+`dispose()` with `waystone-live-disposed`. Its `WalletError.code`s, complete (`WaystoneLiveErrorCode`):
+`waystone-feature-disabled`, `waystone-regtest-unavailable`, `waystone-node-unavailable` (503 `WaystoneNodeUnavailable`,
+an answer without the expected `rulesVersion`, or a payment while the account names its node not `ok`),
+`waystone-faucet-limited` (429; `cause` is the `ApiException` with `retryAfter`), `waystone-live-address-mismatch`, `waystone-live-no-address` (also 409 `WaystoneAddressMissing`),
+`waystone-live-destination-invalid`, `waystone-live-amount-invalid` (also 400 `WaystoneAmountInvalid`),
+`waystone-live-insufficient-funds` (422), `waystone-live-utxo-locked` (409), `waystone-live-prepare-expired` (410, also
+404 `WaystonePrepareNotFound` and 409 `WaystonePrepareStale`),
+`waystone-live-submit-refused` (400 `WaystoneTransactionMismatch` or `WaystoneWitnessInvalid`),
+`waystone-live-submit-unknown` (the outcome of a submit is open, also 409 `WaystonePrepareUsed`),
+`waystone-live-prepare-mismatch`, `waystone-live-disposed`, and `waystone-request-failed` for anything else (also a
+SHRINCS module that does not load).
+
+### `WaystoneRegtestExperiment`
+
+One synthetic spend with a disposable secp256k1 key; nothing is broadcast, and there is no route
+for it. `run()`:
+
+1. makes the key from the CSPRNG; it is never derived from the wallet seed, never stored and never sent, and it is zeroed
+   when the run ends. The experiment needs no key of the wallet, so a password session and a PRF session run it alike;
+2. has wallet-api (`POST /v1/wallet/waystone/regtest/prepare`) answer the P2MR output of a two-leaf tree over the public
+   key and an unsigned spend of a synthetic output that is not on any chain;
+3. computes all of it itself (`waystoneRegtestSpend` of `@dfx.swiss/waystone`) and signs only when wallet-api's answer is
+   exactly that; otherwise it signs nothing (`waystone-prepare-mismatch`);
+4. checks its witness and a witness with a tampered signature with `checkP2mrInput` of `@dfx.swiss/waystone`, and has
+   wallet-api check both (`POST /v1/wallet/waystone/regtest/verify`).
+
+Its errors (`WalletError.code`): `waystone-regtest-unavailable` (environment, or wallet-api serves no regtest),
+`waystone-feature-disabled` (wallet-api's switch is off), `waystone-node-unavailable` (wallet-api works with another
+`rulesVersion`: its prepare names another one or none, or it refuses the form of the key with 400; an app shows "not available"),
+`waystone-prepare-mismatch` and `waystone-request-failed`.
 
 ## Passkey wallet on wallet-api
 
@@ -1769,7 +1897,7 @@ from the PRF output on the device. Only the families `GET /v1/wallet/config` tur
 proof of a family that is off is sent). When the config carries the `networks` table (`WalletConfig.networks` of
 `@dfx.swiss/core`, read with `isWalletNetworkEnabled`), each address also needs its own network to be exactly `true`:
 the Bitcoin address of a ring only on the wallet-api network of that ring's `bitcoinNetwork` (no fallback to another
-Bitcoin network), the EVM address on `Ethereum`, the Spark identity on `Spark` or `Lightning`; with only `Waystone` on,
+Bitcoin network), the EVM address on any EVM network (it is the same on all of them), the Spark identity on `Spark` or `Lightning`; with only `Waystone` on,
 the sign-in opens the wallet and writes no address. The result's `networks` holds the table as read. Without the table
 (an older wallet-api) the families decide alone. The Waystone wallets run only while `Waystone` is `true` as well
 whenever the table is there. The table holds the effective values of wallet-api's per-network switches; the packages
@@ -1826,12 +1954,16 @@ its signatures). `KeyRingPsbtSigner` is the key ring as such a signer; the hardw
 is the public-only account: an account xpub (`xpub`, `tpub` on test networks), the master fingerprint and the
 BIP-84 account path `m/84'/coin'/account'`, from which it derives the receive and change addresses; `originKey()`
 gives `[fingerprint/84'/coin'/account']xpub…` for wallet-api's `xpub` wallets. Only BIP-84 P2WPKH so far (BIP-86,
-BIP-49 and BIP-44 accounts are open). Against such an account every check below runs unchanged, and in addition every
+BIP-49 and BIP-44 accounts are open). With a `signer`, a `KeyRing` given as `account` counts as this public-only account
+too: the checks follow from who signs, never from the class of the account. Against such an account every check below runs unchanged, and in addition every
 input and every output to the account's change chain must carry a BIP-32 derivation with the account's fingerprint
 and a path below its account path that derives to the script (`missing-derivation`); the change must be named on the
 change chain. A payment to an own receive address (`allowOwnDestination`) carries no derivation, as wallet-api builds
-it, and is shown and signed like any other destination. After `confirm`, `send()` (or `signAsync`) passes the checked PSBT and its context (network, account,
-summary, the path and public key of every input and own output) to the signer, takes from the answer only the
+it, and is shown and signed like any other destination; one to an own change address, which a device would take for
+change and not show, is refused (`prepare-mismatch`). After `confirm`, `send()` (or `signAsync`) passes a PSBT and its
+context (network, account, summary, the path and public key of every input and of the change) to the signer. That PSBT
+is built anew from what was checked: the same transaction, the proven derivation of every input and of the change, and
+nothing else, so a further derivation wallet-api named never reaches a device. `send()` takes from the answer only the
 signature of each input's own key, which must be a low-S DER signature with SIGHASH_ALL that verifies against the
 input's BIP-143 digest and proven amount (`finalizeSignedBitcoinPsbt`: `signed-psbt-mismatch`, `signature-missing`,
 `invalid-signature`), finalizes the checked PSBT itself and requires the prepared txid; the raw transaction goes
@@ -1879,17 +2011,44 @@ values of `amount` and `fee` in CHF, EUR and USD at wallet-api's stored prices, 
 package passes it through unchanged for the review and the confirmation to show next to the sats; it is no part of the
 checks above, which decide on the sats of the PSBT alone. It is absent while the feature is off or no price is stored.
 
-wallet-api reserves the coins of a prepared payment for its lifetime (10 minutes). A payment that will not be
-submitted is released with `send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): its coins are free for the
-next prepare at once, and a later submit of it answers 410 `PrepareExpired`. A repeat answers the same; wallet-api
+A prepared payment has no time limit: the customer may review and confirm it however long ago it was prepared. No clock
+of the device decides anything about it (only the quote of an [OpenCryptoPay payment](#opencryptopay-on-bitcoin) ends by
+it), and `expiresAt` of a prepare answer is neither required nor read (wallet-api
+sends it for released apps only). wallet-api alone says when a prepared payment can no longer be sent: 410
+`PrepareExpired`, whose `reason` says why (`released`, `superseded` by a newer prepare, also of another device,
+`inputsSpent`, `feeTooLow`, and any later one: `WalletPrepareExpiredReason`), or 404 `PrepareNotFound` (its record is gone). A
+wallet-api from before this rule answers 410 without a `reason`, also once 10 minutes are over (DFX Ultra: 60). Either
+way nothing more is signed or sent for that `prepareId`; the package never prepares again by itself, so the app prepares
+a new payment and shows it for a new confirmation. The app gets it as
+
+- `WalletError` `prepare-expired` before the signature, with wallet-api's refusal as `cause`: read it with
+  `walletApiRefusal(error.cause)` (`userMessage`, `reason`). Right before each signature (each signer of a multisig
+  wallet) the package asks `POST prepare/:prepareId/check` (`WalletApi.bitcoinCheckPrepare`), also after a confirmation,
+  whose begin checked the same. Any other refusal of the check stops the payment as wallet-api's `ApiException`: a final
+  one (409 `PrepareAlreadySubmitted`) ends it. 409 `PaymentUnresolved` can pass: resolve the payment it names
+  (`prepareId`) first. `BitcoinSend` keeps the unsigned payment prepared until then, so the app goes on with the same one
+  (`transactionConfirmation`, `signAsync`, `submit`) or releases it with `cancel`. The error does not carry the payment: the
+  app keeps the `prepared` object its `confirm` was called with; `MultisigSend` keeps a first signature
+  ([Multisig wallets of own keys](#multisig-wallets-of-own-keys)). No answer, a 5xx or 429, and a wallet-api without
+  the route stop nothing: the submit checks the same again. The package waits at most `checkTimeoutMs` (option, default
+  10 s) for an answer; that limits the one request, not the payment. It then aborts the request, which still counts
+  against wallet-api's limit of checks when it arrived there. `signAsync` called by itself asks as well, with
+  `keys` as with a `signer`; `sign` answers at once and cannot ask;
+- `BitcoinSubmitError` or `MultisigSubmitError` `submit-refused` at the submit, with `refusal` (`refusal.reason`).
+
+A prepared payment holds no coins on wallet-api (an older one reserves them until the release): of two that spend the
+same coin the first submit wins, and the other one is refused (`inputsSpent`). A payment that will not be submitted is released with
+`send.cancel(prepareId)` (`POST prepare/:prepareId/cancel`): it ends at once, and a later submit of it answers 410
+`PrepareExpired`. A repeat answers the same; wallet-api
 refuses with 404 `PrepareNotFound` (not this wallet's, or unknown) and 409 `PrepareAlreadySubmitted` (a submitted
 payment is never released); 503 `SpendLockBusy` means try again. `send()` and `prepare()` release by themselves,
 best-effort, every payment they will not submit: the `fees()` rate of the chosen class is missing or cannot be read,
 this device refuses the server's PSBT (`prepare-mismatch`), the user declines or `confirm` throws, or signing fails
-(`txid-mismatch`). A failed release never hides that outcome; the coins then come free when the prepare expires.
+(`txid-mismatch`). A failed release never hides that outcome; another `cancel(prepareId)` or a later payment then ends
+the prepared one on wallet-api.
 
 An unconfirmed payment of the wallet can be cancelled (wallet-api feature `bitcoinCancel`, 403 `WalletFeatureDisabled`
-while it is off): `send.cancelPayment(txid, confirm)`, or `send.prepareCancel(txid)` followed by `sign` and `submit`.
+while it is off): `send.cancelPayment(txid, confirm)`, or `send.prepareCancel(txid)` followed by `signAsync` and `submit`.
 wallet-api decides whether the payment can be cancelled (the `cancellable` flag of its `outgoing` rows) and builds the
 replacement and its fee (BIP 125 / full RBF: every input of the payment, one output back to an own address of the
 wallet). This device only checks it (`verifyBitcoinCancelPrepare`, code `cancel-mismatch`): the reported payment, every
@@ -1907,14 +2066,15 @@ per input (`vsize` with 68-byte, `maxVsize` with 72-byte signatures), never from
 cancellation must then keep the replacement rules against it: at least the payment's fee plus
 `INCREMENTAL_RELAY_FEE_RATE` (0.1 sat/vB) for its own largest vsize, and a fee rate above the payment's. `confirm`
 receives the proven payment as `prepared.replaced` (`fee`, `vsize`, `maxVsize`), from which the app bounds the fee it
-signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent. It is released, signed and
+signs; without `originalTransaction` nothing about the payment is proven and `replaced` is absent (the recovery of an
+[OpenCryptoPay payment](#opencryptopay-on-bitcoin) is refused then, and its fee bounded here). It is released, signed and
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys cancels
 (`async-signer` otherwise). The state of the replacement is wallet-api's: `cancellation` of the outgoing row and its
 status `replaced`.
 
 An unconfirmed transaction can be sped up (wallet-api feature `bitcoinSpeedUp`, 403 `WalletFeatureDisabled` while it
 is off): `send.speedUp({ direction, txid }, confirm, { feeRateSatPerVb, addresses, maxFee })`, or `send.prepareSpeedUp`
-followed by `sign` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
+followed by `signAsync` and `submit`. `outgoing` replaces a payment of the account with the same amount to the same
 destination and a higher fee (replace-by-fee; `addresses` may offer confirmed coins when the change does not cover it,
 and only coins of these addresses are accepted: without `addresses` the replacement must spend exactly the inputs of
 the version it replaces); `incoming` spends the wallet's outputs of a transaction that pays it to one own address with a
@@ -1970,8 +2130,73 @@ take `{ maxFee }` as an absolute cap, are released on a refusal, a decline or a 
 submitted like a payment (`send-cancelled`, `txid-mismatch`, `BitcoinSubmitError`); only a ring of keys speeds up
 (`async-signer` otherwise), a PRF session and a password session alike.
 
+`BitcoinSend` reads its options when it is made, and the parameters of a payment when it is called, each once and by its
+name: an instance of a class with methods and getters works like a plain object (`submitBackoffMs`,
+`confirmTransaction` and `beforeSign` are called on it), and a later change of either has no effect. A new session token
+therefore needs a new `BitcoinSend`, or no `token` option: then the token stored on `api` counts. The option `now` is
+deprecated: it is still accepted, and neither read nor called.
+
+An answer of wallet-api is read once as well, before it is checked (a prepared payment, cancellation or speed-up, the
+begin of a confirmation, the answer to a submit): what was checked is what is shown, signed and sent. `prepared.prepare`
+is therefore a copy, with every field wallet-api sent, also one this package does not know.
+
 `send`, `cancelPayment` and `speedUp` confirm, sign and submit through one private method of `BitcoinSend`
-(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there.
+(`confirmSignSubmit`): a check that must hold before every signature of the wallet belongs there. Everything they do to
+the outside (the review, the gate, the check, the signature, the submit, the release) asks one guard (`may`) immediately
+before it. So `end()` and `cancel(prepareId)` may be called at any time, also out of a callback or a getter:
+either the submit had started and the result is the submit's, or nothing was sent and the error says so
+(`sign-check-refused` after `end()`, `send-cancelled` after `cancel()`). A new step belongs behind that guard as well.
+
+Three rules hold for every public method that prepares, confirms, signs or submits, also when the app calls it by itself:
+
+- It registers its call before it reads any property of an argument, so `end()` and `cancel()` reach it from then on, also
+  out of a getter of its own arguments.
+- What the caller's code was given (the review, the gate, `beforeSign`, a signer, the methods of `api`) is a copy, or is
+  not read again: ids, txid and amounts are kept privately before. The one exception is the comparison
+  `prepare-changed` below, which can only refuse.
+- A payment has one owner, the call that has it. Only the owner submits and releases it; a call that lost it does neither.
+
+The flows ask for each step through the public method of the instance (`prepare`, `prepareCancel`, `prepareSpeedUp`,
+`fees`, `transactionConfirmation`, `sign`, `signAsync`, `submit`, `cancel`), so an app that replaces one
+(`send.submit = …`) sees their calls too. What the replaced method answers or throws is what the flow goes on with. When it
+calls the package's own method before it answers, at once or later, with the object it got or a copy, that is still the
+step of this flow: after an `end()` or a `cancel()` it does nothing, however long the method waited otherwise it goes
+on, and it submits only the payment that was confirmed. A replaced `submit` that answers without calling
+the package's one leaves the outcome open: later calls for the payment are `submit-unknown`.
+
+A prepare the device refuses and a payment whose gate failed are released before the error is thrown, inside a flow too. A
+replaced prepare method that catches the error can ask for another payment, and the flow goes on with that one; a gate
+asked again for the released payment is `send-cancelled`. The same holds for a `submit` asked again after wallet-api refused
+the confirmation and the payment was released.
+
+When two calls wait for the same payment, a replaced method that passes on copies, for `submit` of both the payment and the
+signed transaction, counts as a step of the newer call. The same transaction can then be handed to wallet-api twice, which
+broadcasts it at most once. Passing on the objects the method got avoids it.
+
+`end()` ends every such call that has not started its submit, `prepare()`, `transactionConfirmation()` and `signAsync()`
+included, and releases what the call had prepared or asked to confirm. The signed transaction lives in the call alone: once
+that is over, ended or given up, the instance holds nothing of it, only whether and how the payment was submitted.
+
+**What an error says about the payment.** An instance keeps, per `prepareId`, whether it ever handed a submit off and
+what came of it, and every statement follows that record (`notSent`). "Nothing was sent" is said only while it never did.
+After a submit wallet-api refused, the message is "wallet-api refused its submit". When wallet-api may have the payment
+(an answer was lost or is still open, or the submit was accepted), a call that ends without a submit of its own is
+`submit-unknown`, whatever ended it (`end()`, `cancel()`, a declined review or confirmation): ask `outcome(prepareId)` or
+`submit` the same payment again, never prepare a new one. It is a `BitcoinSubmitError` with `prepared` and `signed` when
+the call had the signed transaction, else a plain `WalletError` without them. Such a
+payment is not released by itself either, and a refusal that proves nothing then (a 4xx without `retryable`, a refused
+confirmation) is `submit-unknown` too.
+
+"The payment was released" is said only when wallet-api confirmed a `cancel(prepareId)`. While it has not answered, or
+when it refused (503 `SpendLockBusy`) or its answer was lost, the message is "The payment was cancelled here: nothing was
+sent", and that the release is not confirmed: another `cancel(prepareId)` or a later payment ends it on wallet-api. The
+call ends in either case, and `cancel()` itself rejects with wallet-api's error.
+
+A payment belongs to one call. A later `confirmAndSubmit` or `transactionConfirmation` of it takes it over only before a
+submit was handed off (the earlier call ends with `send-cancelled`, "A later call has the payment", records no success of
+its gate and releases nothing, also when its gate rejects). After that the later
+call asks for no confirmation, sends nothing and is `submit-unknown` ("Another call submits this payment"): the result of
+the call that submits counts. `submit` itself sends the same payment again at any time, as before.
 
 **Re-check before the signature.** The review and the passkey ceremony can take long, and the transaction can end or
 change meanwhile. `send()`, `cancelPayment()` and `speedUp()` therefore copy the prepared transaction as `confirm` is
@@ -1981,26 +2206,29 @@ in the same tick, they refuse to sign:
 
 - `send-cancelled` when the payment was released meanwhile (`cancel(prepareId)`, for example when the customer leaves
   the page during the review, the ceremony or the check); it is not released a second time;
-- `prepare-changed` when the caller's `prepared.prepare` is no longer the one shown (same `prepareId`, `txid`,
-  `expiresAt` and PSBT text; a PSBT that is no string counts as changed);
-- `prepare-expired` when `now` is no longer before its `expiresAt` (an unreadable expiry counts as expired).
+- `prepare-changed` when the caller's `prepared.prepare` is no longer the one shown (same `prepareId`, `txid` and PSBT
+  text; a PSBT that is no string counts as changed).
+
+How long the review or the ceremony took is no reason to refuse. The code `prepare-expired` always stands for wallet-api's
+own refusal (above), or for the end of the quote of an [OpenCryptoPay payment](#opencryptopay-on-bitcoin).
 
 This re-check runs always, also without the option below. A refusal signs nothing (no key or signer sees the PSBT) and
-releases the prepare shown for review on wallet-api, as a decline does. It adds no network call.
+releases the prepare shown for review on wallet-api, as a decline does. It adds no network call of its own.
 
-**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`). With it, the three flows also await the
-caller's check after `confirm` and the passkey gate and before the re-check above. The check gets the copy (frozen
-`prepare`) and answers `true` while it may still be signed. `false` means the transaction has ended: it was confirmed,
+**Check before the signature** (option `beforeSign`, a `BeforeSignCheck`, with a `signer` a `BeforeSignAccountCheck`). With it, the three flows also await the
+caller's check after `confirm` and the passkey gate and before the re-check above. The check gets an object of its own
+with the copied payment (its `prepare` frozen), so what it does to that object, also later, changes neither what is
+signed nor what is confirmed again and submitted. It answers `true` while the payment may still be signed. `false` means the transaction has ended: it was confirmed,
 replaced or cancelled meanwhile, its offer was withdrawn, or a wallet-api feature was switched off. Any other answer and
 a throw refuse as well (fail closed): the prepare is released and `sign-check-refused` is thrown (a throw is its
 `cause`). The check can only refuse. A check that never settles is the caller's responsibility: the package sets no
-time limit, nothing is signed while it waits, and the prepare's coins stay reserved on wallet-api until `cancel()` or its
-expiry; once the check settles, the re-check above still refuses an expired prepare. `submit()` of a signed transaction
+time limit, and nothing is signed while it waits; once the check settles, wallet-api's check and the re-check above still
+run. `submit()` of a signed transaction
 (a `BitcoinSubmitError` resubmitted after a lost answer) runs neither the re-check nor the check, so a kept payment is
 always submitted again.
 
 A failed `send()` must not be repeated: a new prepare spends other UTXOs and can pay twice. `submit` retries the
-same `prepareId` on network errors, 408, 429 and 5xx (bounded, with backoff, until the prepare expires); wallet-api
+same `prepareId` on network errors, 408, 429 and 5xx (at most `submitAttempts` times, with backoff); wallet-api
 answers a repeat with `alreadySubmitted: true`. When the outcome stays unknown, or the server answers with another
 txid, it throws `BitcoinSubmitError` with code `submit-unknown`, carrying `prepared` and `signed`. Call
 `send.submit(error.prepared, error.signed)` again on the same `BitcoinSend`, or look for `error.signed.txid` on
@@ -2040,50 +2268,47 @@ while wallet-api has it on, `BitcoinSend` signs without a ceremony and submits, 
 stops the payment (403 `TransactionConfirmationRequired`, `submit-refused`, the payment is released, nothing is
 queued). The app's reading of the config decides whether a ceremony is asked; wallet-api's check at submit is the only
 enforcement. A rejected gate releases the
-prepared payment and signs nothing. With a gate, `sign` and `signAsync` sign only a
+prepared payment and signs nothing (409 `PaymentUnresolved` of the begin signs nothing either, but keeps it prepared). With a gate, `sign` and `signAsync` sign only a
 payment whose gate succeeded on the same instance, once per success: same `prepareId`, and the prepared `txid` and the
 txid of the PSBT they are handed are both the confirmed one. They read the PSBT once and sign (or hand the signer)
 exactly those bytes, so a `prepared` object whose PSBT changed after the gate is `confirmation-required` before any key
-or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs. `cancel()` drops an unused success. A run of the gate whose
+or signer sees it. Every other signature is `confirmation-required`, also while the gate still runs: a success that comes only after `signAsync` was called does not count for that call, also when the one it saw was used meanwhile. `cancel()` drops an unused success. A run of the gate whose
 payment is released while it runs (`cancel()` while the passkey dialog is open, or a later run for the same payment
 that rejects and releases it), or that a later run for the same payment replaced, records no success when it resolves:
-its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A new run also voids an earlier unused
+its `transactionConfirmation()` throws `send-cancelled` and nothing is signed. A run that was replaced releases nothing
+when it rejects, and the success of the later one stays. A new run also voids an earlier unused
 success of the same payment. Another flow that signs a prepared payment (for example a speed-up) calls the gate with one line,
-`const confirmation = await send.transactionConfirmation(prepared)`, then `send.sign(prepared)` and
+`const confirmation = await send.transactionConfirmation(prepared)`, then `const signed = await send.signAsync(prepared)`
+(it asks wallet-api first whether the payment can still be sent) and
 `send.submit(prepared, signed, confirmation ? { confirmation } : undefined)`. `BitcoinSubmitError.confirmation` keeps the
 confirmation: `send.submit(error.prepared, error.signed, { confirmation: error.confirmation })` resubmits the same signed
-payment without a second ceremony. wallet-api's refusals `TransactionConfirmationRequired` and
-`TransactionConfirmationInvalid` (nothing queued) release the prepared payment when the instance has a gate or the
-submit carried a confirmation; without either a `BitcoinSend` keeps it, as for every other final refusal. After an
+payment without a second ceremony. A confirmation lives shorter than the payment, and only wallet-api says whether it
+still counts: when it answers `TransactionConfirmationInvalid` (nothing queued), the flows run the gate once more for the
+signed payment and submit it again, with `keys` as with a `signer`. The customer is therefore asked twice only after
+such a refusal. Declined, failed or refused again, the payment is kept, as described under
+[Hardware wallets](#hardware-wallets) ("Second confirmation"). `TransactionConfirmationRequired` (nothing queued)
+releases the prepared payment when the instance has a gate or the submit carried a confirmation, and so does
+`TransactionConfirmationInvalid` for a submit that carried a confirmation on an instance without a gate; without either a
+`BitcoinSend` keeps it, as for every other final refusal. After an
 attempt with an unknown outcome for the same `prepareId` (a lost answer, or `{ outcomeUnknown: true }`), these two
 refusals prove nothing: the earlier attempt may still reach wallet-api's queue and has used the confirmation up. Then
 `submit` throws `submit-unknown` with `refusal`, releases nothing, and the app asks `send.outcome(prepareId)` (409
 `PaymentNotSubmitted`: nothing was sent) instead of telling the customer that nothing was sent.
 The ceremony is the same for a PRF session and a password session: it asks no password and opens no secret.
-`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`. A DFX Ultra payment has no class of its
+`BitcoinSend` with a hardware `signer` runs the same gate before `signPsbt`, and `MultisigSend` before its first signer
+([Multisig wallets of own keys](#multisig-wallets-of-own-keys)). An Ultra payment co-signed by DFX has no class of its
 own here: its client confirms after the review with
 `WalletApiAuth.transactionConfirmation(token, { blockchain, prepareId: preparedId, txid: bitcoinPsbtTxid(psbt) }, credentialId)`,
 where `psbt` is the PSBT it checked, and passes the answer as `confirmation` to `WalletApi.ultraSubmit`, which wallet-api
-checks like a Bitcoin submit. `SparkDeviceSession.send` takes no passkey confirmation: while wallet-api's
-`transactionPasskeyConfirmation` is on, wallet-api refuses every Spark send, `POST spark/send` and
-`POST spark/send/:id/signature` answer 403 `TransactionConfirmationRequired` and store nothing, so `send()` throws that
-refusal (wallet-api README, "Transaction confirmation"). When the feature is switched on after the send was prepared,
-`send()` has already signed the transfer on this device when the signature route answers 403: the signed transfer is
-only in the memory of that call and is dropped with the error, wallet-api stored no signature, so the sync service
-publishes nothing, and the prepared send expires at wallet-api. Nothing signed leaves the device.
+checks like a Bitcoin submit. A Spark or Lightning send is confirmed the same way through the `confirmTransaction` of
+`SparkDeviceSession`, before the device signs its package
+([Passkey confirmation of a Spark send](#passkey-confirmation-of-a-spark-send)).
 `SparkDeviceSession` answers wallet-api's sign requests by itself (`decideSignRequest`,
 `src/spark/device/spark-sign-policy.ts`), within the job wallet-api names (`session`, `claim`, `receive`, `send`,
-`address`), and
-runs no gate for any of them. What the policy checks: `signAuthenticationChallenge` only in job `session`;
-`prepareClaim` only in job `claim`; `prepareLightningReceive` and `signSparkInvoice` only in a `receive` the user
-started on this device and only of its own kind (sats only for an invoice); `prepareTransfer` only to the pinned SSP; a
-`receive` or `send` job only when it names a receive or send of this device; an `address` job only for the row
-wallet-api answers `pending`, and it signs only the register message of the device's own Lightning address.
-Within any other bound job, also `session` and `claim`, the device answers `signFrost` and `signLeafRefundSpend` (`default: ALLOW`) without reading what they pay:
-for them the policy checks the job, not the payee. wallet-api's `transactionPasskeyConfirmation` does not refuse the
-jobs `session`, `claim` and `receive`. The `send` job is part of a send the user started with `send()`, a transaction
-that pays someone else: it is covered by that send's refusal while wallet-api's switch is on (above: wallet-api refuses
-the send and stores nothing), not by being exempt.
+`address`), and asks for no confirmation of their own. None of them pays anyone without the user's confirmation: in the
+job of a send the user has not confirmed yet the device answers only public keys and the renewal of a leaf, which stays
+with the wallet's own key, and `signFrost` signs only hashes the device computed itself. Every method with its jobs and
+checks is in [What the device signs](#what-the-device-signs).
 `LoginAutoSigner` signs the DFX login text only and moves no value.
 
 wallet-api owns the life cycle of a payment (its `docs/payment-lifecycle.md`): it stores every submitted payment with
@@ -2099,6 +2324,9 @@ prepareId? }`. Show `userMessage`, never the code (`message` stays the code), an
   `TransactionConfirmationRequired` or `TransactionConfirmationInvalid` (below): its `userMessage` says that nothing
   was sent, which is not known then, so it is not shown; the error's own message says the outcome is unknown. A refusal without `userMessage` and `retryable` has a code outside the catalog, or comes from a
   wallet-api that does not send them yet; nothing about a retry is known then (show a generic message).
+- An answer to a submit whose body names another `statusCode` than its HTTP status (`ApiException.statusConflict`)
+  proves nothing, also with `retryable` false: `submit-unknown` without `refusal`, and `submit` does not repeat it by
+  itself. The payments of a multisig wallet and `EvmSend` do the same.
 - `submit` takes a final refusal (`retryable` false) as wallet-api's stored outcome of the `prepareId`:
   `BitcoinSubmitError` with code `submit-refused` and `refusal`, also after a lost answer, and a final 5xx such as 502
   `BroadcastFailed` is not retried. Exception: `TransactionConfirmationRequired` and `TransactionConfirmationInvalid`
@@ -2147,6 +2375,104 @@ try {
   else throw error;
 }
 ```
+
+### OpenCryptoPay on Bitcoin
+
+wallet-api's feature `openCryptoPay` (its only switch) pays an OpenCryptoPay link with a method the link offers and the
+wallet serves (`WalletApi.openCryptoPayCreate`, `openCryptoPayPayment`, `openCryptoPaySelect`, `openCryptoPayRenew`).
+A payment over Lightning names a lookup (`payment.lightning.lookupId`) and is the Spark send of
+[Scan to pay](#scan-to-pay), its direct check included. A payment on Bitcoin on-chain is a `BitcoinSend` over the
+payment's own prepare and submit:
+
+```typescript
+const send = new BitcoinSend({ api: openCryptoPaySendApi(api.wallet, payment), keys, token, confirmTransaction });
+await send.send(openCryptoPaySendParams(payment, { addresses, changeAddress, feeRate: 'normal' }), confirmOnScreen);
+```
+
+- The device signs only a transaction that pays `payment.bitcoin.address` exactly `payment.bitcoin.amountSats`, the amount
+  of the chosen method, and otherwise only the own change address, with every check of an ordinary payment. A send of
+  another address or amount than the payment's is `open-crypto-pay-mismatch`.
+- A new transaction is prepared only for a payment that is `ready` with a valid quote, `outcomeUnknown` false and no
+  `txid`; anything else is `open-crypto-pay-not-ready`, whatever its `status` says. A signed transaction can always be
+  submitted again.
+- The merchant's quote ends, although a prepared payment has no time limit of its own: from the quote's end on, by the
+  clock of the device, no confirmation is asked for and nothing is signed (`prepare-expired`). The device looks before the
+  gate, and before and after wallet-api's check, also when that check got no answer.
+- An answer that names another payment is refused before the review and its prepared transaction released
+  (`open-crypto-pay-mismatch`). As the answer to a submit it leaves the outcome unknown (`submit-unknown`).
+- The transaction of a payment cannot be replaced: a prepared one whose `rbf` is not false, or that signals BIP 125 in an
+  input, is refused before the review and released (`open-crypto-pay-mismatch`).
+- wallet-api answers `prepare` and `submit` with 410 `OpenCryptoPayExpired` already in the last 15 seconds of the quote,
+  and `prepare` with 409 `OpenCryptoPayMethodUnavailable` for a provider that asks for more than 1000 sat/vB. A payment
+  that ends `failed` with `amountChanged` is renewed; the user confirms its new amount.
+- The provider of the link broadcasts the transaction. A successful submit means that wallet-api stored it (`queued`),
+  not that it is paid: `openCryptoPayPayment` says how the payment ends. `outcome()` is refused for the same reason.
+- The class rates of `fees()` are never below the provider's minimum (`minFeeRateSatPerVb`); a minimum that is no rate up
+  to 1000 sat/vB is `open-crypto-pay-mismatch`.
+- While `outcomeUnknown` is true, start no other payment. From `recoverableAt` on the coins can be taken back:
+  wallet-api names one hour after the last hand-over while the outcome is unknown, and 14 days after it once the provider
+  accepted the payment. The app shows that time and computes none itself.
+- The coins are taken back with `cancelPayment(payment.bitcoin.txid, confirm)` of a `BitcoinSend` over
+  `openCryptoPayRecoveryApi(api.wallet, payment, { changeAddress, feeRate })`: one output, to that address of this
+  wallet. It spends the same coins as the payment, so only one of the two can ever be in a block. It is checked as a
+  cancellation (`cancel-mismatch`), and never signed on wallet-api's word alone: `originalTransaction` must be there, hash
+  to the payment's txid, be signed by this wallet and spend exactly the coins of the recovery, and `originalFee` must be
+  the fee it proves. The payment comes to `confirm` as `prepared.replaced`.
+- The fee of a recovery is at least what replaces the payment (its fee plus 0.1 sat/vB for the recovery's own size, at a
+  higher rate) and at most the highest of that, the asked rate for its size, as for a speed-up, and one satoshi above the
+  payment's rate, as wallet-api prices it. The asked rate is `feeRateSatPerVb`, or the `fees()` rate of `feeRate`
+  (`normal` without one, read alongside the prepare), and never above 1000 sat/vB. `maxFee` of `cancelPayment` caps it
+  further. A recovery whose asked rate `BitcoinSend` does not know is refused (`cancel-mismatch`) and released.
+- After a reload the app finds the payment again in the account answer: `unfinishedOpenCryptoPayIds(account)` of
+  `@dfx.swiss/core` lists the ids of the payments still being sent, oldest first by `createdAt` (`openCryptoPayId` of
+  `unresolvedPayment` and `outgoing[]`), and the 409 `PaymentUnresolved` that holds back another payment names one
+  (`walletApiRefusal(error)?.openCryptoPayId`). `openCryptoPayPayment(id)` then gives its status and `recoverableAt`. A
+  payment the provider accepted is found by the `openCryptoPayId` of its row in `outgoing[]`.
+- Read `lightning.lookupId` from every answer: once a Spark send of the payment is signed it names the lookup of that
+  send, which a renewal of the lookup changes, also while Bitcoin is the chosen method. An offer that names no payment of
+  the provider has Lightning not `available` (`providerUnavailable`). On `loc` the method `Bitcoin:BTC` names the network
+  `BitcoinRegtest` and the asset `BitcoinRegtest:BTC`.
+- It is the same for a PRF account, a password account and an e-mail account: the session's keys sign, and the gate of
+  the account confirms.
+
+**Accepted limits.** The device cannot compare address and amount with the DFX API, unlike the invoice of a Lightning
+payment: wallet-api's word is what is shown and signed. That neither the mempool nor a block has a payment whose coins are
+taken back is wallet-api's word too, and so are the class rates of `fees()` up to 1000 sat/vB. A recovery is compared with
+`payment.bitcoin.txid` of wallet-api's answer, not with a txid the device stored: which of the transactions this wallet
+signed counts as the payment stays wallet-api's word. No coins can leave the wallet this way, and the fee stays bounded. A
+device account (hardware wallet) cannot pay this way yet, since the routes take addresses and no wallet of the list.
+
+### Swap through DFX
+
+wallet-api's feature `dfxSwap` (its only switch) marks the payment of a swap's deposit with the order it pays, so the
+wallet shows one swap and not a payment to a third party. `WalletApi.swapAssets()` (public) lists what can be swapped.
+The app creates the order at the DFX API and pays its deposit as any other payment, with `swap` in the request:
+
+```typescript
+const swap = { orderUid: order.uid, targetAssetId: 'Spark:BTC', targetAmount: '0.00098' }; // DFX's estimate
+await send.send({ addresses, changeAddress, destination, amount, swap }, confirmOnScreen); // BitcoinSend
+await spark.send({ destination, scanned, amountSats, swap }, confirmOnScreen); // SparkDeviceSession
+```
+
+- It changes nothing the device checks, confirms or signs, needs no key, and is the same for a PRF session and a
+  password session.
+- wallet-api answers it as `swap` of a Bitcoin payment (a speed-up carries the same) and as `dfxSwap` of a Spark send,
+  whose own `swap` is the leaf swap. The record of an unsigned Spark send keeps it, so a send taken up again names it.
+- An unsigned Spark send that already holds the invoice is taken up only when it pays the same swap (all three fields),
+  or none like the new payment. Otherwise `send` ends with 409 `SparkInvoiceSendOpen` and its `sendId`, and the open
+  send stays as it is: continue that payment, or decline it (`declineSend`) and start again. An expired one no longer
+  holds the invoice, so the payment is created anew.
+- While `dfxSwap` is off, wallet-api names no swap of a send. A payment without a swap then takes up an open send only
+  when this device's record of that send names none (every record, when an earlier version left several of one request id
+  in different cases); without a record it ends with the same 409.
+- A request id stays with its swap, or with none, as with its destination and amount ("One payment intent, one send"):
+  naming it again without the swap, with another one or with an added one ends with `spark-send-mismatch`. The request
+  is copied field by field when `send` is called (getters included); later changes of the caller's objects are neither
+  posted nor stored.
+- `swapAssets()` leaves out a source or a target whose `payment` or `login` this version does not know, so a newer
+  wallet-api can add one (`knownWalletSwapAssets`).
+- wallet-api refuses an invalid swap, one next to a `sale` or one on a Bitcoin test network with 400 `SwapInvalid`, and
+  every swap with 403 `WalletFeatureDisabled` while the feature is off. Nothing was signed then.
 
 ### Sign-in without a click
 
@@ -2207,7 +2533,8 @@ await spark.send(request, (prepared, approval) => {
   challenge lives 300 s (`SPARK_CONFIRMATION_CHALLENGE_LIFETIME_MS`) and opens one prompt. For a send of a scanned link
   the same call then starts the direct check ([Scan to pay](#scan-to-pay)), also when no prompt opens or no passkey is
   asked: call it in every click.
-- **Nothing is signed before wallet-api took the confirmation.** The order is: prepared and checked -> challenge ->
+- **No package is signed before wallet-api took the confirmation.** (The renewal of a leaf, which moves nothing, needs
+  none: [Renewal rule](#renewal-rule).) The order is: prepared and checked -> challenge ->
   `confirm` with `approve()` in the click -> the authenticator answers -> `POST spark/send/:id/confirm` with
   `{ confirmation }` (also without one while the feature is off) -> the key signs -> `POST spark/send/:id/signature`.
   400 `TransactionConfirmationInvalid` (another passkey, a used challenge, another send, a fee that changed) and every
@@ -2228,6 +2555,377 @@ await spark.send(request, (prepared, approval) => {
 `PasskeyAuth`, `DfxApiClient.passkey` and `DfxApiClient.walletData` still work against the backend routes, which are
 being removed; they are deprecated.
 
+## EVM transactions
+
+`signEvmTransaction` signs a prepared transaction on the device, after the device found in it exactly what the user
+confirmed. It is synchronous and opens no connection; an app pays with [`EvmSend`](#evm-send-flow), which calls it.
+`checkEvmTransaction` runs the same check without a key and returns what the transaction does, for the confirmation
+screen.
+
+```typescript
+import { checkEvmTransaction, signEvmTransaction } from '@dfx.swiss/wallet';
+
+// What the user confirmed: base units and wei as bigint or decimal text.
+const intent = {
+  action: 'transfer',
+  chainId: 1,
+  from: keys.evm(0).address,
+  asset: { token: '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB' }, // or 'native'
+  recipient: '0x3535353535353535353535353535353535353535',
+  amount: 5_000_000_000_000_000_000n,
+  maxFee: 3_000_000_000_000_000n,
+} as const;
+// The unsigned transaction as a server prepared it: every number a JSON-RPC quantity.
+const prepared = {
+  type: '0x2',
+  chainId: '0x1',
+  from: intent.from,
+  nonce: '0x9',
+  to: '0xB58E61C3098d85632Df34EecfB899A1Ed80921cB',
+  value: '0x0',
+  data: '0xa9059cbb…',
+  gasLimit: '0xfde8',
+  maxFeePerGas: '0x6fc23ac00',
+  maxPriorityFeePerGas: '0x3b9aca00',
+} as const;
+
+const summary = checkEvmTransaction(intent, prepared); // call, recipient, amount, token, maxFee, signingHash
+const { rawTransaction, hash, from } = signEvmTransaction(keys, { intent, prepared });
+
+// While that payment is pending: the same one with a higher fee, or a cancel. Both are prepared and signed as above.
+const replacedNonce = summary.nonce;
+const speedUp = { ...intent, action: 'speedUp', replacedNonce, maxFee: 4_000_000_000_000_000n } as const;
+const cancel = { action: 'cancel', chainId: 1, from, replacedNonce, maxFee: 1_000_000_000_000_000n } as const;
+```
+
+- **Networks.** `EVM_NETWORKS`: Ethereum (1), BNB Smart Chain (56), Polygon (137), Arbitrum One (42161), Optimism (10)
+  and Base (8453). All of them take EIP-1559 (type 2). BNB Smart Chain also takes legacy transactions with EIP-155 (type
+  `0x0`): its base fee is zero and its nodes quote one gas price.
+- **Environments.** `prd` signs for these mainnets only, `dev`, `stg` and `loc` only for `EVM_SIMULATED_NETWORKS`: the
+  chains of wallet-api's simulator, whose chain id is 900000000 plus that of the mainnet. Each refuses the chains of the
+  other (`evm-unsupported-chain`), and since the chain id is signed, no mainnet takes a transaction of a simulated
+  chain. The app names the environment it was built for as `env` (`checkEvmTransaction(intent, prepared, { env })`,
+  `signEvmTransaction(keys, { intent, prepared, env })`); without it, it is `prd`. No server answer decides it.
+- **Tokens.** `EVM_TOKENS` pins the ERC-20 contracts per network, generated by `scripts/evm/tokens.mjs` from the DFX
+  asset list; the file names the state of the list. A token that is not pinned is not signed. On the simulated chains
+  the tokens have the same contracts (`EVM_SIMULATED_TOKENS`).
+- **Allowed transactions.** A native transfer (no call data) and ERC-20 `transfer(address,uint256)` of a pinned token,
+  each also as a speed-up, a cancel, and the calls of [the exchange and of savings](#exchange-and-savings). The device
+  decodes the call data itself. The list is a constant of the package
+  (`src/evm/evm-calls.ts`); neither a server answer nor a caller adds to it. No function of the public API, which is
+  what the package root exports, signs an arbitrary hash, message, typed data or call data with an EVM key; the only
+  message it signs is the DFX login text (`LoginAutoSigner`). That is a rule for the use of the package, not a boundary
+  against other code in the same app: a deep import of `dist/*` reaches the internal functions.
+- **Speed up and cancel.** Of two transactions of a sender with the same nonce the network takes one. Both intents
+  therefore name the nonce of the transaction they replace, and the device refuses every other one: a wrong server
+  answer cannot turn a replacement into a second payment. `speedUp` has the fields and the checks of `transfer`; a
+  `transfer` that names a `replacedNonce` is refused (`evm-unexpected-field`). `cancel` accepts only a native transfer of
+  zero from the sender to itself without call data. The app keeps the confirmed intent and `nonce` of the summary with
+  every payment it signs and builds the replacement from them, never from a server answer: the package stores nothing
+  and cannot tell what the first payment was. Whether the new fee is high enough for the network to take the
+  replacement is not checked.
+- **Prepared fields.** Every number is `0x` and lower-case hex digits without leading zeros, `0x0` for zero. Addresses
+  are lower case or carry the right EIP-55 checksum. `from` names the sender the nonce was read for. `accessList` is
+  absent or empty. The nonce is at most 2^64-2 (EIP-2681), and `data` has at most 1,028 bytes before it is decoded.
+- **Reading.** Every field the package knows is read exactly once, from the given object itself: a getter, an inherited
+  or a hidden property counts like any other, and an object that answers differently later changes nothing. A known field
+  that does not belong to the action or type is refused, in the intent as well: a `cancel` with a `recipient`, for
+  example. A field the package does not know, such as a misspelt `accountIndex`, is refused when it is an own enumerable
+  property with a text as its name and a value other than `undefined`; an inherited or hidden one and one named by a
+  symbol are not looked for, and nothing reads them. An object whose getter or proxy throws is `evm-unreadable-input`,
+  without the error it threw.
+- **Fee.** Gas limit times `maxFeePerGas` (`gasPrice` of a legacy transaction) must not exceed `maxFee`. Optimism and
+  Base charge the L1 data fee on top of it, outside the fields of the transaction: the device cannot bound that part,
+  and the confirmed `maxFee` does not contain it.
+- **Recipient.** The device cannot tell whether an address is a contract: that takes a network call. A native transfer
+  to a contract is therefore signed like any other. Only the zero address, the pinned token contracts and the two
+  savings contracts of [the exchange and of savings](#exchange-and-savings) are refused as recipients: tokens sent to a
+  savings contract are lost, not saved.
+- **Wallets.** The seed of a passkey (PRF) session, of a password session and of an e-mail account sign alike, and so
+  does the ring of an opened imported seed: each is a `KeyRing`, whose EVM accounts are `m/44'/60'/0'/0/i`. An imported
+  private key is a Bitcoin WIF key without a ring, and hardware wallets sign Bitcoin only.
+
+A refusal is a `WalletError` with one of these codes; its message shows neither an unchecked value nor the name of an
+unknown field. A replacement is a `speedUp`, `speedUpExchange`, `speedUpSavings` or `cancel`, and a step is one of
+[the exchange or of savings](#exchange-and-savings):
+
+| Code                         | Refused                                                                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `evm-invalid-intent`         | no intent, an unknown action or asset, an invalid number, a payment of zero; a gate payment whose `network`, `prepareId` or `signingHash` is no text |
+| `evm-unreadable-input`       | an object whose getter or proxy throws                                                                                                               |
+| `evm-missing-replaced-nonce` | a replacement that does not name the nonce it replaces                                                                                               |
+| `evm-unsupported-chain`      | a chain id that is none of the environment                                                                                                           |
+| `evm-invalid-address`        | a malformed address or a wrong EIP-55 checksum                                                                                                       |
+| `evm-invalid-recipient`      | the zero address, a pinned token contract or a savings contract as recipient                                                                         |
+| `evm-unsupported-type`       | no transaction, or a type other than `0x0` and `0x2` (access list, blob, …)                                                                          |
+| `evm-type-not-allowed`       | a legacy transaction on a network that takes EIP-1559 only                                                                                           |
+| `evm-unexpected-field`       | a field the device does not know for this action or transaction type                                                                                 |
+| `evm-access-list`            | an access list that is not empty                                                                                                                     |
+| `evm-wrong-chain`            | another chain id than the confirmed one                                                                                                              |
+| `evm-wrong-sender`           | another sender than the confirmed one, or a sender the key does not belong to                                                                        |
+| `evm-missing-nonce`          | no nonce                                                                                                                                             |
+| `evm-wrong-nonce`            | a replacement with another nonce than the one it replaces                                                                                            |
+| `evm-contract-creation`      | no `to`                                                                                                                                              |
+| `evm-invalid-quantity`       | a missing number, another spelling, or a value out of range                                                                                          |
+| `evm-invalid-gas-limit`      | a gas limit below 21,000 or above 2^24                                                                                                               |
+| `evm-priority-fee-too-high`  | `maxPriorityFeePerGas` above `maxFeePerGas`                                                                                                          |
+| `evm-fee-too-high`           | a possible fee above the confirmed maximum                                                                                                           |
+| `evm-invalid-call-data`      | `data` that is not lower-case hex of whole bytes, or longer than 1,028 bytes                                                                         |
+| `evm-unexpected-call-data`   | call data on a native transfer or a cancel                                                                                                           |
+| `evm-contract-not-pinned`    | a token or contract that is not pinned on this network                                                                                               |
+| `evm-wrong-contract`         | another contract than the confirmed token or the one of the confirmed step                                                                           |
+| `evm-unknown-call`           | a function that is not on the list, or not the one of the confirmed step                                                                             |
+| `evm-call-data-length`       | short or trailing call data                                                                                                                          |
+| `evm-dirty-address`          | bytes in the padding of an address argument                                                                                                          |
+| `evm-unexpected-value`       | native coins on a contract call: a token transfer or a step                                                                                          |
+| `evm-wrong-recipient`        | another recipient than the confirmed one; a cancel that is not to the sender                                                                         |
+| `evm-wrong-amount`           | another amount than the confirmed one; a cancel with a value                                                                                         |
+| `evm-signature-invalid`      | a signature that names another sender than the confirmed one: no bytes leave                                                                         |
+
+A wiped ring fails with `keyring-wiped`. An `accountIndex` that is no number, `null` included, fails with
+`evm-invalid-intent`; a number that is no index below 2^31 fails with `invalid-derivation-path` when it is signed. The
+signature is deterministic (RFC 6979) with a low s, and the signer recovers the sender from the signed bytes before it
+returns them.
+`scripts/evm/vectors.mjs` generates the test vectors with ethers and viem.
+
+### Exchange and savings
+
+The native exchange between ZCHF, FPS and WFPS and the dEURO savings, on Ethereum only (outside `prd` on the simulated
+one). The same two functions check and sign their contract calls. Whether they are offered decides wallet-api
+(`features.dEUROFrankencoin` of `GET /v1/wallet/config`); the package has no switch.
+
+```typescript
+import { checkEvmTransaction, signEvmTransaction } from '@dfx.swiss/wallet';
+
+const exchange = {
+  action: 'exchange',
+  chainId: 1,
+  from: keys.evm(0).address,
+  route: 'zchfToFps',
+  step: 'invest',
+  amount: 1_000_000_000_000_000_000_000n, // what is paid in, from the quote the user confirmed
+  minimum: 700_000_000_000_000_000n, // the least result, from the same quote
+  maxFee: 6_000_000_000_000_000n,
+} as const;
+const { call, amount, token, minimum } = checkEvmTransaction(exchange, prepared);
+const signed = signEvmTransaction(keys, { intent: exchange, prepared });
+
+const savings = {
+  action: 'savings',
+  chainId: 1,
+  from: keys.evm(0).address,
+  version: 'v3',
+  step: 'withdraw',
+  amount: 5_000_000_000_000_000_000n, // EVM_WITHDRAW_ALL for everything
+  maxFee: 6_000_000_000_000_000n,
+} as const;
+```
+
+| Intent       | Steps, one transaction each                                                             |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `zchfToFps`  | `approve` (ZCHF for Equity), `invest`                                                   |
+| `fpsToZchf`  | `redeem`                                                                                |
+| `fpsToWfps`  | `approve` (FPS for WFPS), `wrap`                                                        |
+| `wfpsToFps`  | `unwrap`                                                                                |
+| `wfpsToZchf` | `unwrap`, `redeem`                                                                      |
+| savings `v3` | `approve` (dEURO for V3), `save`, `withdraw`, `collect`, `refresh`, `claim`             |
+| savings `v2` | `withdraw`, `collect`: nothing is paid into the former contract, approved or reinvested |
+
+- **What is bound.** A step is exactly one contract and one function. The transaction must have the confirmed amount and,
+  for `invest` and `redeem`, the confirmed minimum: a lower one is refused, and so is a higher one. Money goes to the
+  signing address only.
+- **The app** takes `route`, `amount` and `minimum` from the quote it showed and keeps them for every step. It never takes
+  them from the answer that prepares the transaction: then nothing would be checked. A new quote needs a new
+  confirmation.
+- **Approvals** name the one contract of the step and exactly the amount of the call they are for. From 2^255 on they are
+  refused, because ZCHF and FPS treat such an allowance as unlimited.
+- **Withdrawing everything** is the step `withdraw` with `EVM_WITHDRAW_ALL` (2^192-1). The confirmation screen must say
+  so. `collect` withdraws interest as a fixed amount and refuses this one. `refresh` and `claim` take no amount.
+- **Speed up and cancel.** `speedUpExchange` and `speedUpSavings` have the fields of the step and `replacedNonce`; a
+  `cancel` fits every step.
+
+They are refused with the codes above and these:
+
+| Code                     | Refused                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `evm-invalid-intent`     | also: no such step of the route or contract; a minimum of zero; unequal FPS and WFPS |
+| `evm-unexpected-field`   | also: a field of the intent that does not belong to the step                         |
+| `evm-wrong-minimum`      | another minimum than the confirmed one                                               |
+| `evm-wrong-spender`      | an approval for another contract                                                     |
+| `evm-unlimited-approval` | an approval from 2^255 on, also a confirmed one                                      |
+
+`EVM_CALLS` in `src/evm/evm-calls.ts` has the same calls by the same names as `ALLOWED_CALLS` in
+`src/deuro-frankencoin/allow-list.ts` of DFXswiss/wallet-api. A change of one list needs the same change of the other.
+
+### EVM destination
+
+`readEvmDestination` reads a scanned, pasted or typed text on the device, without any connection. `bindEvmDestination`
+does the same and requires wallet-api's answer about the text (`POST /v1/wallet/destination`) to name the same
+recipient, chain, asset and amount. The app builds the payment from the result, never from the answer.
+
+```typescript
+import { bindEvmDestination, readEvmDestination } from '@dfx.swiss/wallet';
+
+readEvmDestination('0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359');
+// { kind: 'address', recipient: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359' }
+
+const text =
+  'ethereum:0xB58E61C3098d85632Df34EecfB899A1Ed80921cB@1/transfer?address=0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359&uint256=1.5e18';
+const destination = bindEvmDestination(text, {
+  kind: 'evmAddress',
+  family: 'evm',
+  normalized: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359',
+  network: 'Ethereum',
+  assetId: 'Ethereum:ZCHF',
+  amount: '1500000000000000000',
+});
+if (destination.kind === 'erc681') {
+  const { chainId, asset, recipient, amount } = destination; // a plain address has only the recipient
+}
+```
+
+- **Address.** `0x` and 40 hex digits, all lower or all upper case, or mixed case with a valid EIP-55 checksum. The
+  result has the EIP-55 spelling. A plain address names no chain, asset or amount.
+- **ERC-681.** `ethereum:[pay-]<address>[@<chain id>][?value=<wei>]` for the native coin, and
+  `ethereum:[pay-]<contract>[@<chain id>]/transfer?address=<recipient>[&uint256=<base units>]` for a pinned token.
+  Without a chain id it is Ethereum, as in wallet-api, and `chainNamed` is false. The example of the standard for ether
+  is refused, because its address has a wrong checksum.
+- **Environments.** A text always names a mainnet, in every environment. With `{ env }` as the last argument the result
+  has the chain of that environment, in `dev`, `stg` and `loc` the simulated one; without it, it is `prd`. A text that
+  names a simulated chain is refused.
+- **Amounts.** Whole base units, also in scientific notation (`2.014e18`) whose exponent covers the decimals. The amount
+  is a suggestion of whoever wrote the text: the user confirms it.
+- **Gas.** `gas`, `gasLimit` and `gasPrice` must be numbers and are not used; `ignored` names those that were there.
+- **Characters.** Anything outside the standard is refused before the text is taken apart, also in an ignored parameter.
+  That includes a raw `#`: what stands after it is no part of the payment.
+
+| Code                        | Refused                                                                              |
+| --------------------------- | ------------------------------------------------------------------------------------ |
+| `evm-invalid-destination`   | neither an address nor ERC-681, a foreign character, or more than 2,048 characters   |
+| `evm-destination-name`      | a target that is no hex address, such as an ENS name: the device resolves none       |
+| `evm-destination-function`  | another function than `transfer`                                                     |
+| `evm-destination-parameter` | an unknown, repeated or incomplete one, bad gas, `transfer` without `address` first  |
+| `evm-destination-amount`    | an amount that is negative, no whole number of base units, or 2^256 and more         |
+| `evm-destination-mismatch`  | an answer about something else; `mismatch` of `EvmDestinationMismatchError` names it |
+| `evm-invalid-address`       | an address of another length or with a wrong checksum                                |
+| `evm-invalid-recipient`     | the zero address, or a pinned token or savings contract on the chain of the payment  |
+| `evm-unsupported-chain`     | a chain id outside `EVM_NETWORKS`                                                    |
+| `evm-contract-not-pinned`   | a token that is not pinned on that chain                                             |
+| `evm-unreadable-input`      | an answer whose getter or proxy throws                                               |
+
+`scripts/evm/destinations.mjs` generates the test vectors with eth-url-parser.
+
+### EVM send flow
+
+`EvmSend` pays, speeds up and cancels through wallet-api (`docs/evm-foundation.md` of DFXswiss/wallet-api). One call
+runs every step in a fixed order: prepare, the device's own check, the review, the confirmation, the signature, the
+submit. The check and the review always run. The confirmation does not: an app that passes no `confirmTransaction` skips
+it, and so does a gate that answers `undefined`. The payment is then signed and submitted without a confirmation, and
+wallet-api refuses it while its `transactionPasskeyConfirmation` is on.
+
+```typescript
+import { isWalletFeatureEnabled } from '@dfx.swiss/core';
+import { EvmSend, EvmSubmitError } from '@dfx.swiss/wallet';
+
+const send = new EvmSend({
+  api: api.wallet,
+  keys, // the ring of a passkey, a password or an e-mail session
+  env: 'prd', // the environment the app was built for
+  token,
+  // Answers undefined while wallet-api's `transactionPasskeyConfirmation` is off: then the payment is signed and
+  // submitted without a confirmation.
+  confirmTransaction: async (payment) =>
+    isWalletFeatureEnabled(await api.wallet.config(), 'transactionPasskeyConfirmation')
+      ? auth.evmTransactionConfirmation(token, payment, credentialId)
+      : undefined,
+});
+
+const params = { network: 'Ethereum', asset: 'native', recipient, amount: 10n ** 17n, fee: 'normal' } as const;
+try {
+  // showReview shows review.summary and review.feeCeiling, and answers true when the user confirms.
+  const { payment, kept } = await send.send(params, (review) => showReview(review));
+  // Later, while the payment is in no block yet:
+  const target = { network: params.network, prepareId: payment.prepareId, kept };
+  await send.speedUp({ ...target, fee: 'fast' }, showReview); // or send.cancelPayment(target, showReview)
+} catch (error) {
+  // Signed, and perhaps sent: submit the same bytes again, never pay a second time.
+  if (!(error instanceof EvmSubmitError) || error.code !== 'submit-unknown') throw error;
+  await send.submit(error.signed, { outcomeUnknown: true });
+}
+```
+
+- **Check.** What is signed is built from what the caller asked for and compared with every part of the answer: network,
+  asset, recipient, amount, the call itself, the chain of `env`, the fee and the signing hash. `from` of a payment, a
+  speed-up or a cancel has to be the address of the key that signs: another one is `evm-wrong-sender`, a missing or
+  malformed one `evm-invalid-address`. With `amount: 'max'` wallet-api names the amount, so the review has to show it.
+- **Fee.** `review.feeCeiling` is the most the payment costs in wei, and the number the user confirms. Gas and the L1
+  data fee (`review.l1DataFee`; Optimism and Base) must fit into it together. The signature bounds the gas only: the L1
+  data fee is wallet-api's estimate, and the network charges its own. `maxFee` sets a limit of the app below which the
+  ceiling has to stay.
+- **Speed-up and cancel.** They take the nonce of the payment, so only one of the transactions can happen. wallet-api
+  answers with every transaction signed for the payment so far; the device accepts them only when its own key signed
+  each, all with one nonce and for the payment the review names, and signs only with that nonce and higher fees. This
+  needs nothing stored, so it works on a second device as well. An app that keeps `result.kept` (JSON-safe, nothing
+  secret) passes it as `kept`; the device then also refuses another payment of the same wallet. Without it the user has
+  to recognise the payment in the review (`review.payment`). A cancel moves nothing: `review.summary` is the zero
+  payment to the own address and `review.payment` the one that is stopped. The first payment can still win; the states
+  of both say which one did.
+- **Limit of that proof.** The device proves every transaction the answer lists, not that the list is complete. It does
+  not notice a version wallet-api leaves out, such as an earlier cancel, with `kept` or without: `kept` names the payment
+  and none of its versions. A speed-up can then revive a payment the user had stopped, and the fees are compared with the
+  newest listed version only. All versions have one nonce, so still at most one of them gets into a block, and the user
+  confirms the payment again in the review. An app that knows of a cancel does not offer the speed-up.
+- **Confirmation.** `confirmTransaction` runs after the review and before the signature, as for `BitcoinSend`. A passkey
+  session, PRF or password wallet, uses `WalletApiAuth.evmTransactionConfirmation`; an e-mail account uses
+  `EmailPasswordWallet.evmTransactionConfirmer` (or `emailEvmConfirmer`), which asks for the wallet password. The
+  answer of the begin has to name the `kind` of the session, `passkey` or `password` (one without a `kind` is refused),
+  and its challenge has to end with `evmConfirmationDigest` of the network, the prepared payment and the signing hash the
+  device computed (`confirmation-mismatch`). A gate that answers `undefined` confirms nothing, and the payment is signed
+  and submitted without a confirmation: that is for the time wallet-api's `transactionPasskeyConfirmation` is off, as in
+  the example. `evmTransactionConfirmation` itself never answers `undefined`: when the feature is switched off after the
+  gate read it as on, it is `confirmation-unavailable` and nothing is signed.
+- **Submit.** A lost answer is repeated with the same bytes and the same confirmation until the prepared payment expires
+  or the attempts are used up; a `submitBackoffMs` or `now` that throws ends the attempts, and its error is not passed
+  on. An answer whose body names another `statusCode` than its HTTP status is not repeated and is `submit-unknown`.
+  `submit-refused`: nothing was sent. `submit-unknown`: it may have been sent. Then
+  `error.signed` (JSON-safe) can be stored and submitted again, also after a reload, or `outcome` asked.
+- **No second payment after `submit-unknown`.** This is the duty of the app: `EvmSend` keeps no record of a payment and
+  does not stop a new `send` for the same purpose, which has a nonce of its own and can pay a second time. The app
+  stores `error.signed` and looks the payment up (`submit` with `outcomeUnknown`, or `outcome`) before it sends again,
+  and it sends again only when that says that nothing was sent. After 409 `PaymentNotSubmitted` of `outcome` it calls
+  `release` first, so that a submit still on its way finds no prepared payment any more.
+- **Release.** A payment that ends before its submit is released at wallet-api. `release` does so for one an app has
+  lost, and `end()` ends every call that has not started its submit, also one whose parameters are just being read, for
+  the lock of the wallet and the sign-out.
+- **Reading.** `account` answers balances and payments, `payment` the state of one. Both refuse an answer about something
+  else. The options, the parameters, the input and the answer of the gate and every answer of wallet-api are read once;
+  one whose getter or proxy throws is `evm-unreadable-input`, and after the submit the cause of `submit-unknown`. Of the
+  begin of a confirmation only the listed fields are read: those of `WalletTransactionConfirmationBeginResponse` of
+  `@dfx.swiss/core`, also the ones the device does not use. A gate that is given a payment whose `network`, `prepareId`
+  or `signingHash` is no text refuses it with `evm-invalid-intent` before it asks wallet-api anything.
+
+Refusals of wallet-api are passed on as the `ApiException` they are (`WalletFamilyDisabled`, `WalletNetworkDisabled`,
+`PaymentUnresolved`, `ChainSyncStale`, …). The device's own are a `WalletError`, with the codes of
+[EVM transactions](#evm-transactions) and these:
+
+| Code                       | Refused                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `evm-payment-refused`      | wallet-api prepares nothing; `refusal` says why, `refusal.missing` how much is short |
+| `evm-estimate-timeout`     | the estimate of the fee did not come in time                                         |
+| `account-mismatch`         | the session's EVM account is not the one of this wallet                              |
+| `prepare-mismatch`         | an answer about another payment, network, asset, recipient, amount or fee coin       |
+| `evm-unknown-action`       | an action the device does not know                                                   |
+| `evm-invalid-number`       | a number that is not spelled as wallet-api writes it                                 |
+| `evm-wrong-signing-hash`   | a signing hash that is not that of the transaction                                   |
+| `evm-replacement-unproven` | a replaced transaction the device did not sign for this payment; `cause` says more   |
+| `evm-fee-not-raised`       | a replacement that does not pay more than the newest version, in both fees           |
+| `send-cancelled`           | the review was declined, or the payment released                                     |
+| `prepare-expired`          | the prepared payment ran out before its signature                                    |
+| `sign-check-refused`       | `end()` ended the call                                                               |
+| `invalid-evm-transaction`  | a signed transaction that is no lower-case hex, or is too long                       |
+| `submit-refused`           | wallet-api refused the signed transaction: nothing was sent                          |
+| `submit-unknown`           | whether the signed transaction was sent is not known                                 |
+
 ## Hardware wallets
 
 Ledger, Trezor and BitBox02 sign Bitcoin payments of a BIP-84 account; the private keys never leave the device.
@@ -2239,8 +2937,11 @@ a device SDK), and needs only the SDKs of its device, which are optional peer de
 | `@dfx.swiss/wallet/hardware/ledger`     | `LedgerSigner`    | `@ledgerhq/hw-transport-webhid`, `ledger-bitcoin`  |
 | `@dfx.swiss/wallet/hardware/ledger-ble` | `LedgerBleSigner` | `@ledgerhq/hw-transport-web-ble`, `ledger-bitcoin` |
 | `@dfx.swiss/wallet/hardware/trezor`     | `TrezorSigner`    | `@trezor/connect-web` (9.4+ or 10)                 |
-| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `bitbox-api` (0.13)                                |
+| `@dfx.swiss/wallet/hardware/bitbox02`   | `BitBox02Signer`  | `@bitboxswiss/bitbox-api` (0.4.0)                  |
 | `@dfx.swiss/wallet/hardware`            | none              | nothing: errors, types, `hardwareSupport()`        |
+
+`@dfx.swiss/wallet/hardware/bitbox02` also exports `BitBox02MultisigSigner`, for
+[multisig wallets of own keys](#multisig-wallets-of-own-keys).
 
 Each SDK is loaded through one dynamic import in its own module of `src/hardware/sdk/`, which only its signer imports,
 and only when the signer connects. A bundler resolves every `import()` of the modules it bundles at build time, so an
@@ -2249,10 +2950,14 @@ build with "Module not found", the others are unaffected (checked with webpack 5
 broken SDK at runtime is `HardwareSdkUnavailableError` (`hardware-sdk-unavailable`, only the kind of the cause).
 
 Required versions: `ledger-bitcoin` 0.2.3 or 0.3 (same API), the Ledger transports 6.30+ (WebHID) and 6.29+ (Web
-Bluetooth), `@trezor/connect-web` 9.4+ or 10, and `bitbox-api` 0.13: versions before 0.7 have no regtest coin
-`rbtc`, which every non-production build uses, and only 0.13 was checked; an app on `bitbox-api` 0.2.x upgrades to
-0.13. The device SDKs open connections of their own; that is the one extension of the wallet client rule, for device
-transport only (section [Wallet client rule](#wallet-client-rule-binding)).
+Bluetooth), `@trezor/connect-web` 9.4+ or 10, and exactly `@bitboxswiss/bitbox-api` 0.4.0, the maker's successor of
+`bitbox-api`; a browser paired through `bitbox-api` 0.13 stays paired (same `bitbox02Config` entry in `localStorage`).
+`@bitboxswiss/bitbox-api` 0.4.0 pins `bitcoinjs-lib` 7.0.1, which has the advisory GHSA-8vv3-6qpc-gpw6 (the merkle check
+of whole blocks, which the library does not use). npm applies `overrides` only from the project that installs, so an app
+sets the one of this repository in its own `package.json`:
+`"overrides": { "@bitboxswiss/bitbox-api": { "bitcoinjs-lib": "^7.0.2" } }`. The device SDKs open connections of their
+own; that is the one extension of the wallet client rule, for device transport only (section
+[Wallet client rule](#wallet-client-rule-binding)).
 
 Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer`) is a `BitcoinPsbtSigner` with:
 
@@ -2262,30 +2967,76 @@ Every signer (`LedgerSigner`, `LedgerBleSigner`, `TrezorSigner`, `BitBox02Signer
 - `showAddress(chain, index)`: shows the receive (0) or change (1) address on the device and returns it only after it
   matched the address derived from the xpub (`hardware-address-mismatch`); show the receive address this way before
   handing it out;
-- `signPsbt(psbt, context)`: signs the PSBT `BitcoinSend` checked, for the connected account only
-  (`hardware-account-mismatch`); the device shows outputs and fee and the user confirms there;
+- `signPsbt(psbt, context)`: checks the PSBT against the connected account (`hardware-account-mismatch` for another one,
+  else the codes of `describeBitcoinPsbt`) and hands the device exactly what it checked, with no other derivation; the
+  device shows outputs and fee and the user confirms there;
 - `disconnect()`.
 
 A refusal on the device is `hardware-cancelled`, any other device failure `hardware-device-error` (the SDK's error as
-`cause`), an answer that is not what was asked `hardware-invalid-answer`. Registration with wallet-api: today the
-account's `descriptor()` (`wpkh([fingerprint/84h/coin h/account h]xpub…/<0;1>/*)#checksum`) with
-`bitcoinRegisterDescriptor` (without `importId`). `BitcoinSend` with a signer asks `prepare` for `bip32Derivation: true`
-by itself (wallet-api feature switch `hardwareWallets`, 403 `WalletFeatureDisabled` while it is off; 422
-`DerivationUnknown` for addresses of no registered descriptor), so every input and the change carry the BIP-32
-derivation the checks require. The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the
-`extendedKey` of an `xpub` wallet with script type `wpkh`, the registration once wallet-api also takes the derivations
-of `xpub` wallets.
+`cause`), an answer that is not what was asked `hardware-invalid-answer`.
+
+**BitBox02.** `connect()` refuses a firmware below 9.29.0 (`BITBOX_MIN_FIRMWARE`, `hardware-firmware-outdated`), also one
+so old that the library itself refuses it, and a chooser the user closed is `hardware-not-selected`. A pairing code the
+user rejects on the device is a refusal like any other (`hardware-cancelled`). A call that waits for the device ends with `hardware-device-error`
+when the app calls `disconnect()` and when the device is unplugged (`onClose`), whatever the device answers later. A
+newer `connect()` ends one that is still running. With WebHID an unplug counts from the moment the device was found, also
+before its first answer; every connection closes the device handle it opened and no other one, also when it is given up
+before its pairing ended; and the next `connect()` waits for that, so it can follow at once. A connection given up while
+the browser still opens the device ends at once as well, and the handle is closed as soon as it is open; a `connect()`
+that waits for it can be ended by `disconnect()`. The library's connect gets
+its own view of `navigator.hid` for this, in place only during that one call. Over the BitBoxBridge the library closes a
+connection only once it is paired. `signKeyProof(message)` signs wallet-api's proof request, and only that: a message of
+another form or for another account never reaches the device (`hardware-invalid-message`).
+
+**Migration of an own `PairedBitBoxLike`.** The exported type of a paired device requires two more methods: `version()`
+for the minimum firmware and `btcSignMessage()` for `signKeyProof`. The one of `@bitboxswiss/bitbox-api` 0.4.0 has both;
+a stand-in or a wrapper of an app or its tests has to add them.
+
+**The wallet of a device.** The account's `originKey()` (`[fingerprint/84'/coin'/account']xpub…`) is the `extendedKey` of
+an `xpub` wallet with script type `wpkh`. `walletDeviceChallenge` and `bindWalletDevice` (in React
+`getWalletDeviceChallenge` and `bindWalletDevice`) prove that the user holds its key; a payment of an account that did
+not is `ProofRequired`. `BitcoinSend` with a `signer` pays from this `wallet` of the list: wallet-api chooses the coins
+and the change, and this device accepts only inputs of the account at their derivation path and change at a chain 1
+address the wallet lists as unused.
 
 ```typescript
-import { BitcoinSend } from '@dfx.swiss/wallet';
-import { LedgerSigner } from '@dfx.swiss/wallet/hardware/ledger';
+import { BitcoinConfirmationError, BitcoinSend } from '@dfx.swiss/wallet';
+import { BitBox02Signer } from '@dfx.swiss/wallet/hardware/bitbox02';
 
-const ledger = new LedgerSigner({ bitcoinNetwork: 'mainnet' }); // or TrezorSigner({ ..., manifest }), BitBox02Signer
-const account = await ledger.connect();
-await ledger.showAddress(0, 0); // the user compares the address on the device
-const send = new BitcoinSend({ api: api.wallet, account, signer: ledger, token });
-await send.send({ addresses, changeAddress: account.bitcoinAddress(1, 0).address, destination, amount }, confirm);
+const signer = new BitBox02Signer({ bitcoinNetwork: 'mainnet', onPairingCode });
+const account = await signer.connect();
+// Once per wallet, and only with a BitBox02: no other signer has `signKeyProof`. `wallet` is the entry of the wallet list with `account.originKey()`.
+const { challengeId, message } = await api.wallet.walletDeviceChallenge(wallet.id);
+await api.wallet.bindWalletDevice(wallet.id, { challengeId, signature: await signer.signKeyProof(message) });
+
+const send = new BitcoinSend({ api: api.wallet, account, signer, token, confirmTransaction });
+try {
+  await send.send({ wallet, destination, amount }, confirm);
+} catch (error) {
+  if (!(error instanceof BitcoinConfirmationError)) throw error;
+  await send.confirmAndSubmit(error.prepared, error.signed); // on the user's "confirm again"
+}
 ```
+
+- **Second confirmation.** The user can take longer at the device than the confirmation lives. When wallet-api refuses it
+  at the submit (`TransactionConfirmationInvalid`), `confirmTransaction` runs once more for the signed payment; no clock
+  of the browser decides it. Declined or failed, that is a `BitcoinConfirmationError` with `prepared` and `signed`: the
+  payment is not on its way (never submitted, or refused) and not released. `confirmAndSubmit` asks again without the device,
+  `cancel(prepareId)` gives the payment up. After a lost answer a declined `confirmAndSubmit` is `submit-unknown`
+  instead: the payment may have been submitted. It asks only for the prepared transaction with a valid signature of every input (`txid-mismatch`,
+  `invalid-signature`). Payments signed with `keys` follow the same rule.
+- **Ending a payment.** Call `send.end()` when the session ends (lock, logout) and when the browser goes offline, then
+  `disconnect()` the signer. Every payment that has not started its submit rejects at once with `sign-check-refused` and
+  is released; one that is being submitted keeps the answer of its submit. One exception: while the second confirmation
+  of a signed payment is open, the signed payment is dropped and the prepared payment is not released; it stays on
+  wallet-api until it is released or the next prepare of the wallet replaces it.
+- **Giving one payment up.** `send.cancel(prepareId)` releases it at any step before its submit: a signature the device
+  still answers is dropped, no confirmation is asked for and nothing is sent (`send-cancelled`). Once it is being
+  submitted the answer of the submit stands, and a refused confirmation is not asked for again.
+- **Receive.** `walletReceiveAddress(wallet, bitcoinNetwork)` answers the address to show for an `xpub` wallet of every
+  script type and with any key origin, and for a multisig wallet, derived here and equal to the `receive` of wallet-api,
+  or `missing` with the reason.
+  `hardwareCanShowAddress(wallet, bitcoinNetwork)` tells whether a signer can show it with `showAddress`.
 
 What each device does:
 
@@ -2293,10 +3044,80 @@ What each device does:
 | -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ledger   | `@ledgerhq/hw-transport-webhid` or `-web-ble`, `ledger-bitcoin` (Bitcoin app 2.1+) | WebHID (USB, `LedgerSigner`); Web Bluetooth (`LedgerBleSigner`): Nano X, Stax, Flex                                       | mainnet: app "Bitcoin"; testnet4, Mutinynet and regtest: app "Bitcoin Test" (shows `tb1` for regtest) | Standard wallet policy `wpkh(@0/**)`, no registration. Needs every input's previous transaction and the derivation of inputs and change. `@ledgerhq/hw-transport-web-ble` is deprecated upstream.                                                                                                                                                                                                                                                                                                                    |
 | Trezor   | `@trezor/connect-web` 9.4+ or 10                                                   | Trezor Connect (9: iframe and popup of `connect.trezor.io`; 10: Suite web popup or Trezor Suite), WebUSB or Trezor Bridge | `btc`, `test` (testnet4, Mutinynet), `regtest`                                                        | `manifest` required. Master fingerprint: `rootFingerprint` of the account node where Connect answers it (Connect 10 with firmware that reports it), otherwise the parent fingerprint of the depth 1 node `m/0'`, requested without `coin` (Connect refuses a path shorter than 3 levels with a coin) and exported by the firmware without a warning. The PSBT is passed as inputs with paths, change with its path and every previous transaction (`refTxs`), so Connect needs no blockchain backend; `push: false`. |
-| BitBox02 | `bitbox-api` (WebAssembly)                                                         | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path.                                                                                                                                                                                                                                                                                                                                                                             |
+| BitBox02 | `@bitboxswiss/bitbox-api` 0.4.0                                                    | WebHID; otherwise the BitBoxBridge on `localhost`                                                                         | `btc`, `tbtc` (testnet4, Mutinynet), `rbtc` (regtest)                                                 | First connection pairs the browser (`onPairingCode`). Signs the PSBT itself with the script config forced to P2WPKH at the account path. Firmware 9.29.0 or newer.                                                                                                                                                                                                                                                                                                                                                   |
 
-Only BIP-84 P2WPKH accounts so far; taproot (BIP-86), nested segwit (BIP-49) and legacy (BIP-44) accounts are open,
-as are multisig and wallet policies that need registration.
+Only BIP-84 P2WPKH accounts so far, and the BitBox02 as a key of a multisig wallet (next section); taproot (BIP-86),
+nested segwit (BIP-49) and legacy (BIP-44) accounts are open, as are other wallet policies that need registration.
+
+### Multisig wallets of own keys
+
+A 2-of-3 native segwit multisig, `wsh(sortedmulti(2,…))`, of three BitBox02, or of two and the key of the open wallet.
+No key of DFX is in it, and wallet-api holds public data only.
+
+| Export                                             | What it does                                                                                                           |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `MultisigWallet`                                   | reads a descriptor or three keys, writes the one form with its checksum, derives addresses; public data, never changes |
+| `KeyRing.bitcoinMultisigAccount()`                 | the key of the open wallet: `m/48'/0'/0'/2'`, on the test networks `m/48'/1'/0'/2'` (frozen, restored by the words)    |
+| `KeyRingMultisigSigner`, `signMultisigKeyProof`    | sign a payment and wallet-api's proof request with that key                                                            |
+| `BitBox02MultisigSigner` (`.../hardware/bitbox02`) | the BitBox02 as one key: `connect`, `register`, `showAddress`, `signPsbt`, `signKeyProof`, `disconnect`                |
+| `MultisigSend`                                     | a payment from prepare to submit with two signers in turn                                                              |
+| `walletReceiveAddress`                             | the address to show, checked as for every wallet                                                                       |
+
+```typescript
+import { KeyRingMultisigSigner, MultisigSend, MultisigWallet, signMultisigKeyProof } from '@dfx.swiss/wallet';
+import { BitBox02MultisigSigner } from '@dfx.swiss/wallet/hardware/bitbox02';
+
+// Set up: the key of each device (connected in turn) and, with two devices, the one of the open wallet.
+const device = new BitBox02MultisigSigner({ bitcoinNetwork: 'mainnet', onPairingCode });
+const deviceKey = await device.connect();
+const walletKey = keyRing.bitcoinMultisigAccount();
+const wallet = MultisigWallet.create([walletKey, deviceKey, otherDeviceKey], 'mainnet', { walletKey });
+await device.register(wallet); // the user confirms the three keys on each device
+
+// Prove to wallet-api that the keys are the user's, and register the wallet.
+const { challengeId, message } = await api.wallet.ultraDescriptorChallenge('Bitcoin', {
+  descriptor: wallet.descriptor,
+});
+const proofs = [signMultisigKeyProof(keyRing, wallet, message), await device.signKeyProof(wallet, message)];
+await api.wallet.ultraRegisterDescriptor('Bitcoin', { descriptor: wallet.descriptor, challengeId, proofs });
+
+// Pay: `view` is the entry of the Ultra account view. `nextSigner` is asked until two keys have signed.
+const send = new MultisigSend({ api: api.wallet, token, bitcoinNetwork: 'mainnet', confirmTransaction, beforeSign });
+const nextSigner = async ({ signatures, failure }) =>
+  signatures === 0 ? new KeyRingMultisigSigner(keyRing) : await askForDevice(failure);
+await send.send({ wallet: view, destination, amount }, confirm, nextSigner);
+```
+
+- **Descriptor.** `MultisigWallet.parse` takes what other coordinators write (`<0;1>/*`, `/0/*` or `/1/*`, `h`, `H` or `'`,
+  any order, with or without the checksum) and always writes the same text: the keys in ascending order of their extended
+  public keys. A key without its BIP-48 origin is `multisig-key-origin-missing`, two keys of one device
+  `multisig-key-repeated`, a set without the open wallet's key `multisig-wallet-key-missing` (with `walletKey`), anything
+  else `multisig-not-supported`.
+- **Checks.** Before any key signs, `verifyMultisigPrepare` proves the payment on this device: recipient and amount as asked
+  for, change only at an unused change address the view lists, every input the wallet's own with its previous transaction,
+  the fee within the rate, the transaction id, and that the amounts and the change address wallet-api names say the same.
+  Each signer gets a PSBT built anew from that, and only its verified signatures are used. wallet-api's `combine` has to
+  count the same signatures as this device (`combine-mismatch`); `progress` tells the ones verified here.
+- **Signers.** `signers(progress)` answers one signer after the other; `progress` names the signatures so far and why the last
+  one gave none (`multisig-signer-unknown`, `multisig-already-signed`, or its own error). A failure before the first
+  signature ends the send and releases the payment. After it only `cancel(prepareId)` gives the payment up; the account view
+  lists it under `prepared`. After the first signature 409 `PaymentUnresolved` of wallet-api's check is such a `failure` too:
+  the signature is kept, and no signer signs until a later check allows it. Resolve the other payment, then answer the signer.
+  `signers` is called with that `failure` at once, and every answer asks wallet-api's check again: do not answer in a loop.
+- **A signer called directly.** `signPsbt(psbt, context)` of `KeyRingMultisigSigner` and `BitBox02MultisigSigner` signs only
+  the payment of `context.summary`: another PSBT, or a context without a summary, is `prepare-mismatch`. The summary has to
+  be the answer of `verifyMultisigPrepare` for the payment the user confirmed; `describeMultisigPsbt` alone says what a
+  PSBT pays, not that anybody asked for it. The function `signMultisigPsbt` compares nothing.
+- **A signer of your own.** `multisigKey`, `register` and `signPsbt` (in its context) get `requireLive`. It throws once the
+  payment was ended or cancelled: call it right before each request to the device that follows a wait, and before signing.
+- **Confirmation.** `confirmTransaction` runs once before the first signer, and once more when wallet-api refuses it at the
+  submit, for example because the signers took longer than it lives. Declined then, that is a
+  `MultisigConfirmationError` with `prepared` and `signed` for `confirmAndSubmit`. A payment wallet-api refuses for good because its confirmation is missing or refused is released,
+  also without `confirmTransaction`; after a lost answer nothing is. The same flow serves a PRF, a password and an e-mail session: the session only decides what
+  `confirmTransaction` asks. A failed submit is a `MultisigSubmitError`, as `BitcoinSubmitError`.
+- **Ending.** `end()` and `cancel()` as for `BitcoinSend`; `cancel` ends a multisig payment at once. After either no signer of this
+  package starts a further request to its device or signs; a prompt the device already shows stays there, and its answer is
+  dropped.
 
 ### Platform support
 
@@ -2540,7 +3361,8 @@ loginProof, confirmPublicKey, walletName? }` and sets up the seed with `Password
        challenge and cannot be replayed.
 
     A rejection at any step signs nothing, and `BitcoinSend` releases the prepared payment. The Argon2id output and the
-    private key are wiped once the signature is made.
+    private key are wiped once the signature is made. `evmTransactionConfirmer` (or `emailEvmConfirmer`) is the gate of
+    `EvmSend`: the same steps on the EVM route, bound to the signing hash instead of a txid.
 
   - An account without a confirmation key: its begin answers 409 `ConfirmationKeyMissing`. The gate rejects with that
     `ApiException` before it asks for the password, nothing is signed and the payment is released;

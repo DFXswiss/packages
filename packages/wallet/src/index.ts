@@ -110,6 +110,71 @@ export type {
 } from './signing/bitcoin-psbt';
 export { KeyRingPsbtSigner } from './signing/psbt-signer';
 export type { BitcoinPsbtSigner, BitcoinPsbtSignContext } from './signing/psbt-signer';
+// A 2-of-3 multisig of own keys (`docs/own-key-wallets.md` of DFXswiss/app): the wallet, its PSBTs and its signers.
+export { MULTISIG_THRESHOLD, MultisigWallet } from './multisig/multisig-wallet';
+export type { MultisigAddress, MultisigKey } from './multisig/multisig-wallet';
+export { describeMultisigPsbt, signMultisigPsbt } from './signing/multisig-psbt';
+export type {
+  MultisigPsbtInput,
+  MultisigPsbtOutput,
+  MultisigPsbtSummary,
+  MultisigSignContext,
+  RequireLive,
+} from './signing/multisig-psbt';
+export { KeyRingMultisigSigner, signMultisigKeyProof } from './signing/multisig-signer';
+export type { MultisigKeyProof, MultisigSigner } from './signing/multisig-signer';
+// EVM transactions (README "EVM transactions"): checked against the confirmed intent, then signed; no other EVM signer.
+export {
+  EVM_NETWORKS,
+  EVM_SIMULATED_NETWORKS,
+  EVM_SIMULATED_TOKENS,
+  evmNetworksOf,
+  findEvmNetwork,
+  findEvmToken,
+} from './evm/evm-networks';
+export type { EvmNetwork, EvmToken, EvmTransactionType } from './evm/evm-networks';
+export { EVM_TOKENS } from './evm/evm-tokens';
+export type { EvmCancelIntent, EvmIntent, EvmSpeedUpIntent, EvmTransferIntent } from './evm/evm-intent';
+export { EVM_WITHDRAW_ALL } from './evm/evm-deuro-frankencoin';
+export type {
+  EvmDeuroFrankencoinIntent,
+  EvmExchangeIntent,
+  EvmExchangeRoute,
+  EvmExchangeSpeedUpIntent,
+  EvmExchangeStep,
+  EvmSavingsIntent,
+  EvmSavingsSpeedUpIntent,
+  EvmSavingsStep,
+  EvmSavingsVersion,
+} from './evm/evm-deuro-frankencoin';
+export { checkEvmTransaction } from './evm/evm-check';
+export type { EvmTransactionSummary, PreparedEvmTransaction } from './evm/evm-check';
+export { signEvmTransaction } from './evm/evm-signer';
+export type { EvmSignRequest, SignedEvmTransaction } from './evm/evm-signer';
+// The device's own reading of a scanned EVM address or ERC-681 text (README "EVM destination").
+export { bindEvmDestination, EvmDestinationMismatchError, readEvmDestination } from './evm/evm-destination';
+export type {
+  EvmAddressDestination,
+  EvmDestination,
+  EvmDestinationAnswer,
+  EvmDestinationMismatch,
+  EvmPaymentDestination,
+} from './evm/evm-destination';
+// Payments on the EVM networks through wallet-api (README "EVM send flow").
+export { EvmPaymentRefusedError, EvmSend, EvmSubmitError } from './session/evm-send';
+export type {
+  EvmPaymentReview,
+  EvmReplaceParams,
+  EvmReviewer,
+  EvmSendOptions,
+  EvmSendParams,
+  EvmSendResult,
+  EvmSpeedUpParams,
+  SignedEvmPayment,
+} from './session/evm-send';
+export type { EvmKeptPayment } from './evm/evm-payment';
+export { EVM_CONFIRMATION_DOMAIN, evmConfirmationDigest } from './evm/evm-confirmation';
+export type { ConfirmableEvmPayment, EvmTransactionConfirmer } from './evm/evm-confirmation';
 
 // Passkey (§6, §8.3, §8.4, §11.4)
 export {
@@ -191,6 +256,7 @@ export type {
 } from './spark/device/spark-send-confirmation';
 export type { RecoveryExport, WalletApiAuthDeps, WalletApiAuthResult } from './session/wallet-api-auth';
 export {
+  BitcoinConfirmationError,
   BitcoinSend,
   BitcoinSubmitError,
   bitcoinFeeRateSteps,
@@ -210,10 +276,14 @@ export type {
   BitcoinSendOptions,
   BitcoinSendKeyOptions,
   BitcoinSendSignerOptions,
+  BitcoinPaymentParams,
   BitcoinSendParams,
+  BitcoinAccountSendParams,
   BitcoinSendResult,
   BitcoinPrepareExpectation,
+  BitcoinAccountPrepareExpectation,
   BitcoinVsizeEstimate,
+  PreparedBitcoinAccountSend,
   PreparedBitcoinCancel,
   PreparedBitcoinChildPaysForParent,
   PreparedBitcoinReplaceByFee,
@@ -221,11 +291,35 @@ export type {
   PreparedBitcoinSpeedUp,
   BitcoinSpeedUpOptions,
   BitcoinSpeedUpTarget,
+  BeforeSignAccountCheck,
   BeforeSignCheck,
   ConfirmableBitcoinPayment,
   SubmittableBitcoinPayment,
   TransactionConfirmer,
 } from './session/bitcoin-send';
+// Paying an OpenCryptoPay link on Bitcoin on-chain (wallet-api feature `openCryptoPay`), through `BitcoinSend`.
+export { openCryptoPayRecoveryApi, openCryptoPaySendApi, openCryptoPaySendParams } from './session/open-crypto-pay';
+export type { OpenCryptoPayRecoveryOptions, OpenCryptoPaySendOptions } from './session/open-crypto-pay';
+export {
+  estimateMultisigVsize,
+  MultisigConfirmationError,
+  MultisigSend,
+  MultisigSubmitError,
+  verifyMultisigPrepare,
+} from './session/multisig-send';
+export type {
+  BeforeSignMultisigCheck,
+  MultisigPrepareExpectation,
+  MultisigSendOptions,
+  MultisigSendParams,
+  MultisigSendResult,
+  MultisigSendWallet,
+  MultisigSigners,
+  MultisigSignProgress,
+  PreparedMultisigSend,
+  SignedMultisigTransaction,
+  SubmittableMultisigPayment,
+} from './session/multisig-send';
 // Speeding up an unconfirmed transaction (wallet-api feature `bitcoinSpeedUp`): the checks of this device.
 export {
   MAX_SPEED_UP_VERSIONS,
@@ -308,6 +402,7 @@ export { EmailPasswordWallet } from './email-wallet/email-password-wallet';
 export type { EmailPasswordWalletDeps, EmailWalletSignIn } from './email-wallet/email-password-wallet';
 export {
   confirmWithPassword,
+  emailEvmConfirmer,
   emailPasswordConfirmer,
   emailSparkSendConfirmer,
 } from './email-wallet/email-confirmation';
@@ -317,6 +412,8 @@ export { looksLikePlaintextSecret, parseExtendedPublicKey, parseWif, wifPublicKe
 export type { ParsedExtendedPublicKey, ParsedWif } from './wallet-management/keys';
 export { importPreview, parseAccountDescriptor, recognizeWalletImport } from './wallet-management/recognize';
 export type { ImportPreview, RecognizedImport, UnsupportedImportReason } from './wallet-management/recognize';
+export { hardwareCanShowAddress, walletReceiveAddress } from './wallet-management/xpub-wallet';
+export type { WalletReceiveAddress } from './wallet-management/xpub-wallet';
 export {
   WalletManagement,
   buildPrivateKeyWalletRequest,
@@ -580,6 +677,7 @@ export {
   SPARK_SEND_FOLLOW_TIMEOUT_MS,
   SPARK_SEND_MAX_RENEWALS,
   SPARK_SEND_CREATE_ATTEMPTS,
+  SPARK_SEND_CANCEL_CLOSE_MS,
   LIGHTNING_ADDRESS_MISMATCH,
   SparkDeviceSession,
   SparkSendOpenError,
@@ -593,10 +691,12 @@ export {
   SparkSwapChangedError,
   SparkSendRateLimitedError,
   SparkSendGoneError,
+  SparkSendCancelledError,
   SparkReceiveMismatchError,
   isSparkAnswerTooLarge,
   sparkSendResult,
 } from './spark/device/spark-device-session';
+export { SPARK_SEND_WAIT_SECONDS, SPARK_SEND_READ_TIMEOUT_MS } from './spark/device/spark-send-wait';
 export type {
   SparkReceiveMismatch,
   SparkLightningAddressState,
@@ -627,9 +727,9 @@ export type {
   SdkUnsignedTransferPackage,
 } from './spark/sdk-types';
 
-// Waystone / P2MR regtest experiment (wallet-api switch `waystoneRegtest`) and the EXPERIMENTAL offline Waystone
-// signing demo: the wallet glue. The P2MR, spend and signing logic lives in `@dfx.swiss/waystone`; the constants below
-// are re-exported from it so an app needs only this package.
+// The Waystone test network of the published BIP drafts, which are not active on Bitcoin (wallet-api switch
+// `waystoneRegtest`): the wallet glue. The rules live in `@dfx.swiss/waystone`; the constants below are re-exported from
+// it so an app needs only this package.
 export { WaystoneRegtestExperiment } from './waystone/regtest-experiment';
 export type {
   WaystoneCheck,
@@ -637,9 +737,7 @@ export type {
   WaystoneRegtestExperimentDeps,
   WaystoneRegtestReport,
 } from './waystone/regtest-experiment';
-export { runWaystoneOfflineDemo } from './waystone/offline-demo';
-export type { WaystoneDemoOptions } from './waystone/offline-demo';
-export { WAYSTONE_LIVE_MAX_FEE_SATS, WAYSTONE_LIVE_MIN_AMOUNT_SATS, WaystoneLiveWallet } from './waystone/live-wallet';
+export { WAYSTONE_LIVE_MIN_AMOUNT_SATS, WAYSTONE_RULES_VERSION, WaystoneLiveWallet } from './waystone/live-wallet';
 export type {
   WaystoneLiveAccount,
   WaystoneLiveAddress,
@@ -654,28 +752,8 @@ export type {
   WaystoneLiveUtxo,
   WaystoneLiveWalletOptions,
 } from './waystone/live-wallet';
-// The wallet's stable Waystone test identity on the shared DEV network (one secp521r1 P2MR address per wallet, derived
-// from its seed; DEV only, switch `waystoneRegtest`).
-export {
-  WAYSTONE_SHARED_CONFIRMATION_BLOCKCHAIN,
-  WAYSTONE_SHARED_ENVS,
-  WAYSTONE_SHARED_KEY_TYPE,
-  WAYSTONE_SHARED_VERSION,
-  WaystoneSharedWallet,
-} from './waystone/shared-wallet';
-export type {
-  WaystoneSharedAddress,
-  WaystoneSharedApi,
-  WaystoneSharedConfirmer,
-  WaystoneSharedErrorCode,
-  WaystoneSharedKeyType,
-  WaystoneSharedPayment,
-  WaystoneSharedSendResult,
-  WaystoneSharedWalletOptions,
-} from './waystone/shared-wallet';
-// The wallet's stable Waystone identity of the DFX test network v2 on the shared DEV network: the one key type
-// secp256k1 + secp521r1 + SHRINCS (flag 0xa7), no other type and no fallback; it replaces `WaystoneSharedWallet` in the
-// app (DEV only, switch `waystoneRegtest`).
+// The wallet's stable Waystone identity on the shared test network, by the standard of https://waystone.info/standard/:
+// one key type, no other and no fallback (DEV, STG and PRD, each where the app names it; switch `waystoneRegtest`).
 export {
   WAYSTONE_TRIPLE_CONFIRMATION_BLOCKCHAIN,
   WAYSTONE_TRIPLE_ENVS,
@@ -695,17 +773,10 @@ export type {
   WaystoneTripleSendResult,
   WaystoneTripleWalletOptions,
 } from './waystone/triple-wallet';
-export { WAYSTONE_TRIPLE_KEY_TYPE } from '@dfx.swiss/waystone';
 export {
-  P2MR_SPEC,
-  WAYSTONE_DEMO_ASSUMPTIONS,
-  WAYSTONE_DEMO_KEY_TYPES,
   WAYSTONE_PROPOSAL_URL,
+  WAYSTONE_SPECS,
+  WAYSTONE_TRIPLE_KEY_TYPE,
   WAYSTONE_UNSUPPORTED,
 } from '@dfx.swiss/waystone';
-export type {
-  WaystoneDemoKeyType,
-  WaystoneDemoReport,
-  WaystoneUnsupported,
-  WaystoneUnsupportedPart,
-} from '@dfx.swiss/waystone';
+export type { WaystoneUnsupported, WaystoneUnsupportedPart } from '@dfx.swiss/waystone';

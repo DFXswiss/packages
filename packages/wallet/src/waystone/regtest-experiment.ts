@@ -6,25 +6,32 @@ import type {
 } from '@dfx.swiss/core';
 import {
   checkP2mrInput,
-  P2MR_SPEC,
+  loadShrincs,
   serializeRawTx,
+  WAYSTONE_REGTEST_HASH_TYPE,
   WAYSTONE_UNSUPPORTED,
+  wayscriptPublicKeyOf,
   waystoneRegtestSpend,
+  type Shrincs,
   type WaystoneRegtestSpend,
   type WaystoneUnsupported,
 } from '@dfx.swiss/waystone';
 import { schnorr } from '@noble/curves/secp256k1';
 import { isRegtestAllowed, type WalletEnv } from '../config/environment';
-import { bytesToHex, wipeBytes } from '../util/bytes';
+import { bytesToHex, concatBytes, wipeBytes } from '../util/bytes';
 import { WalletError } from '../util/errors';
+import { WAYSTONE_RULES_VERSION } from './live-core';
 
 /**
- * The regtest-only Waystone/P2MR experiment of the passkey wallet (wallet-api switch `waystoneRegtest`).
+ * The regtest-only Waystone experiment of the passkey wallet (wallet-api switch `waystoneRegtest`): one P2MR spend by the
+ * standard of https://waystone.info/standard/ with a key of secp256k1 alone. The wallet's own key is never of that type
+ * (`WaystoneTripleWallet`). The rules are drafts, not active on Bitcoin.
  *
  * The device makes a disposable secp256k1 key from the CSPRNG for one run. It is never derived from the wallet seed,
  * never stored and never sent; it is zeroed when the run ends. wallet-api builds the P2MR output of a two-leaf tree over
  * that key and an unsigned spend of a synthetic prevout (never on chain). The device recomputes all of it itself and
- * signs only when wallet-api's answer is byte for byte what it computed (`waystone-prepare-mismatch` otherwise). It
+ * signs only when wallet-api's answer is byte for byte what it computed (`waystone-prepare-mismatch` otherwise). A
+ * wallet-api with another `rulesVersion` has no Waystone for it (`waystone-node-unavailable`, no error for the user). It
  * then checks its own witness and one with a tampered signature, and lets wallet-api check both with its own
  * implementation. Nothing is broadcast: there is no route for it. The experiment needs no key of the wallet, so a
  * password session and a PRF session run it alike.
@@ -70,6 +77,8 @@ export interface WaystoneRegtestReport {
 }
 
 const SPENT_LEAF = 0;
+/** The key type of the disposable key, a copy of the standard's value for secp256k1 alone. */
+const KEY_TYPE = 0x01;
 
 /** The fields of a prepare answer the device signs on; a malformed answer throws. */
 function projection(value: WalletWaystonePrepare): string {
@@ -105,7 +114,7 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
     network: 'regtest',
     blockchain: 'BitcoinRegtest',
     broadcast: false,
-    sources: { bip360: { version: P2MR_SPEC.version, commit: P2MR_SPEC.commit } },
+    sources: {},
     output: {
       merkleRoot: bytesToHex(expected.tree.merkleRoot),
       scriptPubKey: bytesToHex(expected.scriptPubKey),
@@ -125,7 +134,7 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
         scriptPubKey: bytesToHex(prevout.script),
       })),
       leafIndex: SPENT_LEAF,
-      hashType: 0,
+      hashType: WAYSTONE_REGTEST_HASH_TYPE,
       sigHash: bytesToHex(expected.sigHash),
     },
     unsupported: [],
@@ -137,8 +146,13 @@ function sameAnswer(answer: WalletWaystonePrepare, expected: WaystoneRegtestSpen
   }
 }
 
+/**
+ * A refusal of wallet-api. Under `WAYSTONE_RULES_VERSION` both requests are always well-formed, so 400 comes from a
+ * wallet-api with another `rulesVersion` (a lower one takes another form of public key): Waystone is not available there.
+ */
 function apiError(error: unknown): WalletError {
-  const code = (error as { code?: unknown } | undefined)?.code;
+  const { code, statusCode } = (error ?? {}) as { code?: unknown; statusCode?: unknown };
+  if (statusCode === 400) return new WalletError('waystone-node-unavailable', undefined, { cause: error });
   if (code === 'WalletFeatureDisabled')
     return new WalletError('waystone-feature-disabled', undefined, { cause: error });
   if (code === 'WaystoneRegtestUnavailable') {
@@ -158,17 +172,26 @@ export class WaystoneRegtestExperiment {
   async run(): Promise<WaystoneRegtestReport> {
     const { api, env, regtestEnvs } = this.deps;
     if (!isRegtestAllowed(env, regtestEnvs)) throw new WalletError('waystone-regtest-unavailable');
+    let shrincs: Shrincs;
+    try {
+      // The check of a witness covers every key type of the drafts, so it takes the SHRINCS module for this one too.
+      shrincs = await loadShrincs();
+    } catch (cause) {
+      throw new WalletError('waystone-request-failed', undefined, { cause });
+    }
     const privateKey = (this.deps.randomPrivateKey ?? schnorr.utils.randomPrivateKey)();
     try {
-      const publicKey = schnorr.getPublicKey(privateKey);
+      const publicKey = wayscriptPublicKeyOf(KEY_TYPE, { secp256k1: privateKey });
       const expected = waystoneRegtestSpend(publicKey);
       const prepared = await api.waystoneRegtestPrepare({ publicKey: bytesToHex(publicKey) }).catch((error) => {
         throw apiError(error);
       });
+      if (prepared?.rulesVersion !== WAYSTONE_RULES_VERSION) throw new WalletError('waystone-node-unavailable');
       if (!sameAnswer(prepared, expected)) throw new WalletError('waystone-prepare-mismatch');
 
       const leaf = expected.tree.leaves[SPENT_LEAF];
-      const signature = schnorr.sign(expected.sigHash, privateKey);
+      const hashType = Uint8Array.of(WAYSTONE_REGTEST_HASH_TYPE);
+      const signature = concatBytes(schnorr.sign(expected.sigHash, privateKey), hashType);
       const tampered = signature.slice();
       tampered[0] ^= 0x01;
       const witnessOf = (sig: Uint8Array) => [sig, leaf.script, leaf.controlBlock];
@@ -178,6 +201,7 @@ export class WaystoneRegtestExperiment {
             { ...expected.tx, inputs: [{ ...expected.tx.inputs[0], witness: witnessOf(sig) }] },
             0,
             expected.prevouts,
+            shrincs,
           ),
         );
       const walletApiCheck = async (sig: Uint8Array) =>

@@ -4,6 +4,7 @@ import { KeyRing } from '../derivation/keyring';
 import { SlotKey, deriveSlotKey, encryptSecret } from '../encrypted-secret/encrypted-secret';
 import { importAccounts, importAddress } from '../imported-seed/descriptors';
 import { ImportedWallets } from '../imported-seed/imported-wallets';
+import { httpError } from './helpers/http-error';
 
 const ACCOUNT = '00000000-0000-4000-8000-0000000000a1';
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -338,6 +339,8 @@ describe('imported wallets of a passkey wallet (M-03 part B)', () => {
       [Object.assign(new Error('lost'), { statusCode: 0 }), undefined, true],
       [Object.assign(new Error('timeout'), { statusCode: 408 }), undefined, true],
       [Object.assign(new Error('down'), { statusCode: 502 }), undefined, true],
+      // The status the body names counts: a 400 that names a 503 may have stored the seed, so it is deleted again.
+      [await httpError(400, { statusCode: 503, message: 'x' }), undefined, true],
       [new Error('network'), undefined, true],
       [Object.assign(new Error('bad'), { code: 'EncryptedSecretInvalid', statusCode: 400 }), undefined, false],
     ];

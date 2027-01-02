@@ -82,9 +82,10 @@ export interface SparkSignContext {
   sends: { has(id: string): boolean };
   /**
    * Whether the user has confirmed the send `sendId` on this device (the answer `true` of `confirm`, and the passkey
-   * where it is required). Before that, and after a decline, a `send` job gets public keys only: no
-   * `prepareTransfer`, `prepareClaim`, `signFrost`, `signLeafRefundSpend` or `signMessage`. Without this function no
-   * send counts as confirmed.
+   * where it is required). Before that, a `send` job gets only public keys and the renewal of a leaf, which moves
+   * nothing ({@link DecodedSignRequest.renewal}): no `prepareTransfer`, `prepareClaim` or `signMessage`, and no
+   * `signFrost` without a renewal context. A declined send is not in {@link sends} any more, so its job gets nothing.
+   * Without this function no send counts as confirmed.
    */
   confirmedSend?: (sendId: string) => boolean;
   /**
@@ -154,7 +155,10 @@ export type SparkRefusalReason =
   | 'unknown-job'
   | 'invalid-job-ref'
   | 'unbound-job'
-  /** A request that signs, encrypts key shares or prepares a claim in a `send` job the user has not confirmed. */
+  /**
+   * A request that signs, encrypts key shares or prepares a claim in a `send` job the user has not confirmed; never the
+   * renewal of a leaf ({@link DecodedSignRequest.renewal}), which needs no confirmation.
+   */
   | 'unconfirmed-send'
   | 'method-not-allowed'
   | 'wrong-job'

@@ -1,5 +1,5 @@
-import { DfxHttpClient } from '../client/DfxHttpClient';
 import {
+  DfxHttpClient,
   WalletApi,
   WalletApiUrl,
   sparkSendRequestOfDestination,
@@ -16,9 +16,11 @@ import {
   type WalletSparkBalanceFiat,
   type WalletHistoryEntryDetail,
   type WalletHistorySparkPayment,
+  type WalletPaymentSwap,
   type WalletSparkCreateReceiveRequest,
   type WalletSparkReceive,
   type WalletSparkSend,
+  type WalletSparkSendQuery,
   type WalletSparkSends,
   type WalletSparkSendsQuery,
   type WalletSparkState,
@@ -89,6 +91,29 @@ describe('WalletApi.sparkSends', () => {
   });
 });
 
+describe('WalletApi.sparkSend', () => {
+  it('reads a send at once, and with a query as a long poll that a signal can end', async () => {
+    const mock = createMockHttpClient(send());
+    const api = new WalletApi(mock);
+    api.setSessionToken('wallet-token');
+
+    await expect(api.sparkSend('s-1')).resolves.toEqual(send());
+    expect(lastCall(mock)).toStrictEqual({ url: 'wallet/spark/send/s-1', method: 'GET', token: 'wallet-token' });
+
+    const query: WalletSparkSendQuery = { waitSeconds: 20, knownStatus: 'requested' };
+    const { signal } = new AbortController();
+    await api.sparkSend('s-1', 'other', query, signal);
+    expect(lastCall(mock)).toStrictEqual({
+      url: 'wallet/spark/send/s-1?waitSeconds=20&knownStatus=requested',
+      method: 'GET',
+      token: 'other',
+      signal,
+    });
+    await api.sparkSend('s-1', undefined, { waitSeconds: 0, knownStatus: 'a&b' });
+    expect(lastCall(mock).url).toBe('wallet/spark/send/s-1?waitSeconds=0&knownStatus=a%26b');
+  });
+});
+
 describe('sparkSendResume', () => {
   it.each([
     ['requested', null, REQUEST_ID, 'takeUp'],
@@ -136,6 +161,25 @@ describe('sparkSendRequestOfSend', () => {
   it('takes a send without a stored amount up without one', () => {
     const row = send({ destination: 'lnbc1example', kind: 'bolt11', amountSats: null });
     expect(sparkSendRequestOfSend(row)).toEqual({ destination: 'lnbc1example', clientRequestId: REQUEST_ID });
+  });
+
+  it('takes the send of a swap through DFX up with its swap, never with its leaf swap', () => {
+    const dfxSwap: WalletPaymentSwap = { orderUid: 'Q1', targetAssetId: 'Bitcoin:BTC', targetAmount: '0.00001' };
+    const leafSwap = { sats: 5, confirmedAt: null };
+    const amountFiat = { amount: '10.50', currency: 'chf' as const };
+    const intent = { destination: 'spark1example', clientRequestId: REQUEST_ID };
+    expect(sparkSendRequestOfSend(send({ dfxSwap, swap: leafSwap }))).toStrictEqual({
+      ...intent,
+      amountSats: 1000,
+      swap: dfxSwap,
+    });
+    expect(sparkSendRequestOfSend(send({ dfxSwap, amountFiat }))).toStrictEqual({
+      ...intent,
+      amountFiat,
+      swap: dfxSwap,
+    });
+    const ordinary = sparkSendRequestOfSend(send({ dfxSwap: null, swap: leafSwap }));
+    expect(ordinary).toStrictEqual({ ...intent, amountSats: 1000 });
   });
 
   it.each([

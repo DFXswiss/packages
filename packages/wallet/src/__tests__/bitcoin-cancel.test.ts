@@ -23,6 +23,7 @@ import {
 } from '../signing/bitcoin-psbt';
 import { WalletError } from '../util/errors';
 import { FOREIGN_SCRIPT, fundingTransaction } from './bitcoin-funding';
+import { once } from './helpers/once';
 
 const ABANDON = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const RECEIVE0 = 'bcrt1q6rz28mcfaxtmd6v789l9rrlrusdprr9pz3cppk';
@@ -399,6 +400,47 @@ describe('the payment a cancellation replaces', () => {
     ).toBe(1_236n);
   });
 
+  it('bounds the fee by the rate the caller asked for, and by what the replacement costs where that is higher', () => {
+    const payment = signedPayment();
+    const check = (feeRate: number, fee: number, reported: number) =>
+      verifyBitcoinCancelPrepare(ring(), cancelOf(payment, 282, { fee, feeRate: reported }), {
+        ...EXPECTED,
+        txid: payment.txid,
+        feeRate,
+      }).fee;
+    // ⌈3.6 × 110 vB⌉ = 396 sat, ⌈3.5 × 110 vB⌉ = 385 sat.
+    expect(check(3.6, 396, 3.6)).toBe(396n);
+    expect(() => check(3.5, 392, 3.6)).toThrow('The fee of 392 sat exceeds 385 sat at 3.5 sat/vB for 110 vB');
+    // At 1 sat/vB the payment's fee plus 0.1 sat/vB decides: 293 sat.
+    expect(check(1, 293, 2.7)).toBe(293n);
+    expect(() => check(1, 294, 2.7)).toThrow('exceeds 293 sat');
+    for (const rate of [0, NaN, 1000.1]) expect(() => check(rate, 293, 2.7)).toThrow('Invalid requested fee rate');
+
+    // A payment smaller than its cancellation: 1,000 sat for at least 88 vB, so at most ⌊1,000 × 110 / 88⌋ + 1 sat.
+    const small = signedRaw([FUND_INPUT], [99_000n], new Uint8Array([0x51]));
+    const expected = { ...EXPECTED, txid: small.txid, feeRate: 1 };
+    expect(
+      verifyBitcoinCancelPrepare(ring(), cancelOf(small, 1_000, { fee: 1_251, feeRate: 11.4 }), expected).fee,
+    ).toBe(1_251n);
+    expect(() =>
+      verifyBitcoinCancelPrepare(ring(), cancelOf(small, 1_000, { fee: 1_252, feeRate: 11.4 }), expected),
+    ).toThrow('exceeds 1251 sat');
+  });
+
+  it('asks for the payment itself once the caller names a rate', () => {
+    expect(() => verifyBitcoinCancelPrepare(ring(), serverCancel(), { ...EXPECTED, feeRate: 5 })).toThrow(
+      'did not send the payment',
+    );
+  });
+
+  it('asks for the rate of an answer that names an OpenCryptoPay payment', () => {
+    const payment = signedPayment();
+    const recovery = { ...cancelOf(payment), paymentId: 'pay-1' };
+    const expected = { ...EXPECTED, txid: payment.txid };
+    expect(() => verifyBitcoinCancelPrepare(ring(), recovery, expected)).toThrow('names no requested fee rate');
+    expect(verifyBitcoinCancelPrepare(ring(), recovery, { ...expected, feeRate: 3.6 }).fee).toBe(392n);
+  });
+
   it('refuses a reported fee of the payment that differs from the proven one', () => {
     const payment = signedPayment();
     expect(() =>
@@ -670,6 +712,25 @@ describe('BitcoinSend cancellation of a sent payment', () => {
       'session',
     );
     expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('asks for no class rates, and leaves the cap of the fee to the caller', async () => {
+    const payment = signedPayment();
+    // 1,000 sat for 110 vB, far above what replaces the payment (293 sat).
+    const api = { ...fakeApi(cancelOf(payment, 282, { fee: 1_000, feeRate: 9.1 })), bitcoinFees: jest.fn() };
+    const { prepared } = await sender(api).cancelPayment(payment.txid, () => true);
+    expect(prepared).toMatchObject({ summary: { fee: 1_000n }, replaced: { fee: 282n } });
+    expect(api.bitcoinFees).not.toHaveBeenCalled();
+    expect(api.bitcoinCancelPrepare).not.toHaveBeenCalled();
+  });
+
+  it('reads the answer of wallet-api once: what was checked is what is signed', async () => {
+    const answer = { ...serverCancel(), future: 'unknown here' };
+    const api = fakeApi();
+    api.bitcoinPrepareCancel.mockResolvedValueOnce(once(answer));
+    const { prepared, signed } = await sender(api).cancelPayment(PAYMENT, () => true);
+    expect(prepared.prepare).toEqual(answer);
+    expect(signed.txid).toBe(answer.txid);
   });
 
   it('releases the prepared replacement when the user declines or the confirmation throws', async () => {

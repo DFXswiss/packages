@@ -36,11 +36,38 @@ export interface ApiError {
   /** wallet-api `SparkInvoiceSendOpen`: the send that holds the invoice. Absent otherwise. */
   sendId?: string;
   /**
+   * wallet-api `PaymentUnresolved`: the OpenCryptoPay payment the transaction still being sent belongs to. Absent
+   * otherwise.
+   */
+  openCryptoPayId?: string;
+  /**
+   * wallet-api `DestinationUnsupported`: why the text cannot be paid, e.g. `assetNotListed` or `nameNotSupported`.
+   * `PrepareExpired`: why the prepared payment can no longer be sent (`WalletPrepareExpiredReason`; an older wallet-api
+   * names none). Another refusal can name its cause here too.
+   */
+  reason?: string;
+  /**
    * wallet-api, on a refusal to wait (429 `ChallengeRateLimited`, `RegistrationRateLimited`, `EmailLoginRateLimited`,
    * `WalletSeedRateLimited`; 503 `ChallengeLockBusy`): whole seconds until the same request may be sent again. Absent
    * otherwise.
    */
   retryAfter?: number;
+  /**
+   * The HTTP status of the answer itself. `statusCode` is the one its body names, where it names one. Absent when there
+   * was no answer.
+   */
+  httpStatus?: number;
+  /**
+   * True when the body names a `statusCode` that is not the HTTP status of the answer (another number, or no number at
+   * all): body and status then come from different places, for example a gateway that answers 502 with the body of an
+   * API. Absent when the body names none or the same.
+   */
+  statusConflict?: boolean;
+}
+
+/** `statusConflict` of an error answer: true when `bodyStatus` is named and is not `httpStatus`, otherwise undefined. */
+export function statusConflict(bodyStatus: unknown, httpStatus: number): true | undefined {
+  return bodyStatus === undefined || bodyStatus === httpStatus ? undefined : true;
 }
 
 /** `retryAfter` of an error body when it is a whole number of seconds, not negative; otherwise undefined. */
@@ -62,6 +89,10 @@ export class ApiException extends Error implements ApiError {
     public readonly replacedBy?: string,
     public readonly retryAfter?: number,
     public readonly sendId?: string,
+    public readonly openCryptoPayId?: string,
+    public readonly reason?: string,
+    public readonly httpStatus?: number,
+    public readonly statusConflict?: boolean,
   ) {
     super(message);
     this.name = 'ApiException';

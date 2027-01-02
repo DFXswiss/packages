@@ -4,12 +4,13 @@ import {
   p2mrAddress,
   p2mrScriptPubKey,
   p2mrTree,
-  TAPSCRIPT_LEAF_VERSION,
-  type P2mrLeafInput,
+  WAYSCRIPT_LEAF_VERSION,
+  type P2mrPrevout,
   type P2mrTree,
 } from './p2mr';
-import { checksigLeafScript, p2mrSigHash, type P2mrPrevout } from './p2mr-spend';
 import type { RawTx } from './transaction';
+import { wayscriptChecksigScript } from './wayscript/key-types';
+import { wayscriptSigHash } from './wayscript/signature-message';
 
 /**
  * The synthetic regtest spend of the Waystone experiment: a P2MR output of a two-leaf tree and an unsigned spend of a
@@ -23,6 +24,9 @@ export const WAYSTONE_REGTEST_OUTPUT_SATS = 99_000n;
 const PREVOUT_TAG = 'dfx.swiss/waystone-regtest/synthetic-prevout/v1';
 const MARKER = 'dfx-waystone-regtest-experiment';
 
+/** SIGHASH_ALL, the hash type of the spend. */
+export const WAYSTONE_REGTEST_HASH_TYPE = 0x01;
+
 /** `144 OP_CHECKSEQUENCEVERIFY OP_DROP`, the prefix of the second leaf. */
 export const CSV_144_DROP = Uint8Array.of(0x02, 0x90, 0x00, 0xb2, 0x75);
 
@@ -32,20 +36,18 @@ export interface WaystoneRegtestSpend {
   address: string;
   tx: RawTx;
   prevouts: P2mrPrevout[];
-  /** The signature hash of leaf 0 for the spend's hash type and key version. */
+  /** The message leaf 0's first signature signs, for SIGHASH_ALL. */
   sigHash: Uint8Array;
 }
 
 /**
- * The output of two leaves and the synthetic spend of leaf 0, with its signature hash for `hashType` and `keyVersion`
- * (`key_version` of the BIP-342 extension).
+ * The output of a Wayscript public key and its synthetic spend: leaf 0 `<key> OP_CHECKSIG`, leaf 1 `144
+ * OP_CHECKSEQUENCEVERIFY OP_DROP <key> OP_CHECKSIG`, both leaf version 0xc2.
  */
-export function syntheticRegtestSpend(
-  leaves: readonly [P2mrLeafInput, P2mrLeafInput],
-  hashType: number,
-  keyVersion: number,
-): WaystoneRegtestSpend {
-  const tree = p2mrTree(leaves);
+export function waystoneRegtestSpend(publicKey: Uint8Array): WaystoneRegtestSpend {
+  const checksig = wayscriptChecksigScript(publicKey);
+  const leaf = (script: Uint8Array) => ({ script, leafVersion: WAYSCRIPT_LEAF_VERSION });
+  const tree = p2mrTree([leaf(checksig), leaf(concatBytes(CSV_144_DROP, checksig))]);
   const scriptPubKey = p2mrScriptPubKey(tree.merkleRoot);
   const marker = utf8ToBytes(MARKER);
   const tx: RawTx = {
@@ -66,22 +68,8 @@ export function syntheticRegtestSpend(
     lockTime: 0,
   };
   const prevouts = [{ amount: WAYSTONE_REGTEST_PREVOUT_SATS, script: scriptPubKey }];
-  const sigHash = p2mrSigHash({ tx, inputIndex: 0, prevouts, hashType, keyVersion, leafHash: tree.leaves[0].leafHash });
+  const { leafHash, controlBlock } = tree.leaves[0];
+  const hashType = WAYSTONE_REGTEST_HASH_TYPE;
+  const sigHash = wayscriptSigHash({ tx, inputIndex: 0, prevouts, hashType, leafHash, controlBlock, publicKey });
   return { tree, scriptPubKey, address: p2mrAddress(tree.merkleRoot, 'regtest'), tx, prevouts, sigHash };
-}
-
-/**
- * The BIP-360 regtest spend for an x-only key: leaf 0 `<key> OP_CHECKSIG`, leaf 1 `144 OP_CHECKSEQUENCEVERIFY OP_DROP
- * <key> OP_CHECKSIG`, both leaf version 0xc0, SIGHASH_DEFAULT.
- */
-export function waystoneRegtestSpend(xOnlyKey: Uint8Array): WaystoneRegtestSpend {
-  const checksig = checksigLeafScript(xOnlyKey);
-  return syntheticRegtestSpend(
-    [
-      { script: checksig, leafVersion: TAPSCRIPT_LEAF_VERSION },
-      { script: concatBytes(CSV_144_DROP, checksig), leafVersion: TAPSCRIPT_LEAF_VERSION },
-    ],
-    0x00,
-    0x00,
-  );
 }

@@ -25,32 +25,51 @@ export function outputType(vout) {
   return isP2mr(vout.scriptpubkey) ? 'P2MR (witness v2)' : vout.scriptpubkey_type || 'unknown';
 }
 
-const KEY_TYPES = { a1: 'secp521r1 (demo)', a3: 'secp256k1 + secp521r1 (demo)' };
-const LEAF_VERSIONS = { c0: 'tapscript 0xc0 (BIP-360)', c2: 'demo leaf 0xc2 (EXPERIMENTAL)' };
+const hexByte = (value) => value.toString(16).padStart(2, '0');
+
+// The components of a Wayscript key type, in their order, with the size of each key.
+const COMPONENTS = [
+  [0x01, 'secp256k1', 32],
+  [0x02, 'secp521r1', 66],
+  [0x40, 'SHRINCS', 48],
+];
+
+// The seven defined key types, each with its one script template: `<public key> OP_CHECKSIG`, the whole script, the key
+// of exactly its size in the shortest push (OP_PUSHDATA1 above 75 bytes).
+const TEMPLATES = [0x01, 0x02, 0x03, 0x40, 0x41, 0x42, 0x43].map((type) => {
+  const parts = COMPONENTS.filter(([bit]) => type & bit);
+  const keyBytes = parts.reduce((sum, [, , size]) => sum + size, 0);
+  const push = keyBytes + 1 > 75 ? `4c${hexByte(keyBytes + 1)}` : hexByte(keyBytes + 1);
+  return {
+    name: `${parts.map(([, name]) => name).join(' + ')} (key type 0x${hexByte(type)})`,
+    script: new RegExp(`^${push}${hexByte(type)}[0-9a-f]{${keyBytes * 2}}ac$`),
+  };
+});
+
+/** The key type of a leaf script that is exactly the template of a defined key type; undefined for any other script. */
+export const templateKeyType = (script) => TEMPLATES.find((template) => template.script.test(script))?.name;
+
+/** Leaf version and Merkle path of a control block. */
+const CONTROL_BLOCK = /^[0-9a-f]{2}(?:[0-9a-f]{64}){0,128}$/;
 
 /**
- * What the witness of a P2MR input shows: leaf version, key type and signature size, or undefined for another input.
- * The control block is the last element, or the one before an annex (first byte 0x50).
+ * What the witness of a P2MR input shows for certain, or undefined: the leaf version (the whole first byte of the
+ * control block), and, only for a Wayscript leaf of a known template spent with exactly one element, the key type and
+ * the size of that signature. Any other script is not described: its bytes and stack may mean anything. The control
+ * block is the last element, or the one before an annex: of two or more elements the last one, when it begins with 0x50.
  */
 export function spendInfo(vin) {
   if (!isP2mr(vin.prevout?.scriptpubkey)) return undefined;
   const witness = [...(vin.witness ?? [])];
-  if (witness.length >= 3 && witness[witness.length - 1].startsWith('50')) witness.pop();
-  if (witness.length < 2)
-    return { leafVersion: 'no script path', keyType: '—', signatureBytes: 0, controlBlockBytes: 0 };
-  const control = witness[witness.length - 1];
-  const script = witness[witness.length - 2];
-  const version = (parseInt(control.slice(0, 2), 16) & 0xfe).toString(16).padStart(2, '0');
-  // The demo leaf is `<push of prefix || key> OP_CHECKSIG`: the prefix is the byte after the push opcode(s).
-  const prefix = script.startsWith('4c') ? script.slice(4, 6) : script.slice(2, 4);
-  const keyType = version === 'c2' ? (KEY_TYPES[prefix] ?? `unknown prefix 0x${prefix}`) : 'secp256k1 (BIP-340)';
-  const stack = witness.slice(0, -2);
-  return {
-    leafVersion: LEAF_VERSIONS[version] ?? `0x${version}`,
-    keyType,
-    signatureBytes: stack.length ? stack[0].length / 2 : 0,
-    controlBlockBytes: control.length / 2,
-  };
+  if (witness.length >= 2 && witness[witness.length - 1].startsWith('50')) witness.pop();
+  const [script, control] = witness.slice(-2);
+  if (!CONTROL_BLOCK.test(control)) return undefined;
+  const version = control.slice(0, 2);
+  if (version !== 'c2') return { leafVersion: `0x${version} (undefined)` };
+  const leafVersion = 'Wayscript 0xc2';
+  const keyType = templateKeyType(script);
+  if (!keyType || witness.length !== 3) return { leafVersion };
+  return { leafVersion, keyType, signatureBytes: witness[0].length / 2 };
 }
 
 /** The route of a location hash. */
@@ -143,7 +162,8 @@ function txRows(doc, data, txids) {
   const live = new Set(data.highlights?.txids ?? []);
   return txids.map((txid) => {
     const tx = data.txs[txid];
-    const p2mr = tx.vout.some((vout) => isP2mr(vout.scriptpubkey)) || tx.vin.some((vin) => spendInfo(vin));
+    const p2mr =
+      tx.vout.some((vout) => isP2mr(vout.scriptpubkey)) || tx.vin.some((vin) => isP2mr(vin.prevout?.scriptpubkey));
     return [
       el(doc, 'span', {}, [
         link(doc, `#/tx/${txid}`, shortHash(txid)),
@@ -190,7 +210,7 @@ export function renderTx(doc, data, txid) {
       vin.is_coinbase ? 'coinbase' : link(doc, `#/tx/${vin.txid}`, `${shortHash(vin.txid)}:${vin.vout}`),
       vin.prevout ? formatSats(vin.prevout.value) : '—',
       info
-        ? `${info.leafVersion}, ${info.keyType}, signature ${info.signatureBytes} B`
+        ? `${info.leafVersion}${info.keyType ? `, ${info.keyType}, signature ${info.signatureBytes} B` : ''}`
         : `${(vin.witness ?? []).length} witness items`,
     ];
   });
