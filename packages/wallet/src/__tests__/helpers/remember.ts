@@ -24,17 +24,27 @@ function inputOf(args: unknown[]): string | undefined {
 /**
  * Test helper (no test file): makes the method `name` of `owner` remember its answers in this test file (Jest loads the
  * modules anew for each). The first call with an input computes for real; the same input again gets the same answer
- * without the arithmetic. Only for a function that depends on nothing but its input. What throws is never remembered.
+ * without the arithmetic. Only for a function that depends on nothing but its input. What throws is remembered only with
+ * `failures`: the same input then throws the same error again.
  */
-export function remember(owner: object, name: string): void {
+export function remember(owner: object, name: string, { failures = false } = {}): void {
   const functions = owner as Record<string, Pure>;
   const compute = functions[name].bind(owner);
   const answers = new Map<string, unknown>();
+  const errors = new Map<string, unknown>();
   functions[name] = (...args) => {
     // Before the call: the caller wipes its private key afterwards.
     const input = inputOf(args);
     if (input === undefined) return compute(...args);
-    if (!answers.has(input)) answers.set(input, compute(...args));
+    if (errors.has(input)) throw errors.get(input);
+    if (!answers.has(input)) {
+      try {
+        answers.set(input, compute(...args));
+      } catch (error) {
+        if (failures) errors.set(input, error);
+        throw error;
+      }
+    }
     const answer = answers.get(input);
     // Points and signatures are frozen; bytes are handed out as a copy.
     return isBytes(answer) ? answer.slice() : answer;
