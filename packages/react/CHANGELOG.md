@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [2.0.0-beta.65](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.64...@dfx.swiss/react@2.0.0-beta.65) (2027-01-02)
+
+### Bug Fixes
+
+- **react:** repeat the one-shot loads of the contexts after a network error or a 5xx ([#480](https://github.com/DFXswiss/packages/issues/480)) ([30766dd](https://github.com/DFXswiss/packages/commit/30766dd066b21f13d4447d6ebd7a228de000e8e0))
+
 # [2.0.0-beta.64](https://github.com/DFXswiss/packages/compare/@dfx.swiss/react@2.0.0-beta.63...@dfx.swiss/react@2.0.0-beta.64) (2027-01-02)
 
 **Note:** No change in this package: @dfx.swiss/core, @dfx.swiss/react and @dfx.swiss/wallet share one version
