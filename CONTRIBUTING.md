@@ -531,9 +531,9 @@ added. Make a slow step faster instead of raising its `timeout-minutes`:
   "Default CI budget". No workflow follows it there. A new event of the same pull request cancels the older `pr.yaml`
   run, so it never waits.
 - Both parts of `pr.yaml` take over the installed packages (`node_modules`) of an earlier run from the GitHub cache. The
-  key (`scripts/ci-install-key.mjs`) covers Node.js, the runner image and `package-lock.json` without the versions of the
-  packages of this workspace, so a beta release keeps it and any other change of the lock file gives a new one; only an
-  exact match counts. `packages` still runs `npm install` and checks the lock file in every run, and it alone saves the
+  key (`scripts/ci-install-key.mjs`) covers Node.js, the runner image and the `packages` of `package-lock.json` without
+  the versions of the packages of this workspace, so a release keeps it and any other change of these `packages` gives a
+  new one; only an exact match counts. `packages` still runs `npm install` and checks the lock file in every run, and it alone saves the
   packages; `wallet` runs `npm ci` only without a match. `publish.yaml` never uses them.
 - Push to `develop`: `pr.yaml` (6, a group per commit, no wait), then `develop-head-ci.yml` (a wait of at most 1, and 1),
   which also runs after `publish.yaml`: 8 minutes. `publish.yaml`: gate 1 and publish 5
