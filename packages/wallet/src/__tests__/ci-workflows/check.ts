@@ -35,7 +35,10 @@
 // - a row has a cell for a column in which its workflow does not start by itself, or lacks one where it does, or a
 //   workflow that starts by itself stands among those that do not;
 // - a deployment is no job of its workflow, or a cell has one without the row naming its jobs;
-// - a mean is no positive number with one decimal, or the record does not say where it was read;
+// - a row names no workflow file, or its name or note breaks the Markdown table;
+// - a mean is no positive number with one decimal, or the record does not say when and where it was read;
+// - a recorded run has no run ID, an event that gives no run in its column, an invalid time or an end before its start,
+//   or stands there twice; or a cell holds more than MAX_RUNS runs or does not begin with the newest;
 // - the digest of a file's `on` and the `if` of each of its jobs (digestOf) differs from WORKFLOWS: any change of an
 //   event, activity type, branch, path, cron, input or job condition fails until its cells are reviewed and its
 //   digest updated;
@@ -48,7 +51,7 @@
 // GitHub-managed workflow and no registration without a file has a run that counts). The branches main, staging and
 // develop exist, staging since 2026-12-26.
 import { createHash } from 'crypto';
-import { COLUMNS, Column, Row, TimesRecord, render } from './measurements';
+import { COLUMNS, Column, Row, Run, TimesRecord, render } from './measurements';
 
 export const NONE = '—';
 export const DEFAULT_BRANCH = 'develop';
@@ -412,7 +415,10 @@ export function checkTable(md: string, files: Files, record: TimesRecord, opts: 
     if (named.filter((other) => other === file).length > 1) errors.push(`${file} is named twice`);
     if (!(file in files)) errors.push(`${file} is no file under .github/workflows`);
   }
-  for (const row of record.rows) errors.push(...checkRow(row, files, workflows, record.reading !== undefined));
+  const source = record.reading === undefined || isSource(record.reading);
+  if (!source) errors.push('reading needs a real date (read_at) and a text that says where the means are from (basis)');
+  const reading = source && record.reading !== undefined;
+  for (const row of record.rows) errors.push(...checkRow(row, files, workflows, reading));
   for (const file of record.others) {
     const starts = workflows[file] && BRANCHES.some((branch) => workflows[file][branch] !== NONE);
     if (starts) errors.push(`${file} starts by itself and needs a row`);
@@ -429,9 +435,47 @@ export function checkTable(md: string, files: Files, record: TimesRecord, opts: 
   return errors;
 }
 
+// A time as GitHub gives it, for example 2027-01-02T10:00:00Z, that the calendar has.
+function isTime(text: unknown): text is string {
+  if (typeof text !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(text)) return false;
+  const time = new Date(text);
+  return !Number.isNaN(time.getTime()) && time.toISOString() === text.replace('Z', '.000Z');
+}
+
+function isSource(reading: any): boolean {
+  return isTime(`${reading?.read_at}T00:00:00Z`) && typeof reading.basis === 'string' && reading.basis.trim() !== '';
+}
+
+// The newest runs a cell holds, and the events of the runs that belong to a column: those scripts/ci_workflow_table.py
+// of DFXswiss/agent measures.
+const MAX_RUNS = 20;
+const BRANCH_EVENTS = ['push', 'schedule', 'workflow_run'];
+const PULL_EVENTS = ['pull_request', 'workflow_dispatch', 'issue_comment'];
+const RELEASE_EVENTS = ['pull_request', 'workflow_dispatch'];
+
+// The errors of the recorded runs of one part of a cell; `events`: the events a run of this cell may have.
+function checkRuns(at: string, runs: Run[], events: string[]): string[] {
+  const errors: string[] = [];
+  if (runs.length > MAX_RUNS) errors.push(`${at}: ${runs.length} runs, at most ${MAX_RUNS}`);
+  const ids = runs.map(([id]) => id);
+  for (const [id, event, start, end] of runs) {
+    if (!Number.isSafeInteger(id) || id <= 0) errors.push(`${at}: ${id} is no run ID`);
+    if (ids.indexOf(id) !== ids.lastIndexOf(id)) errors.push(`${at}: run ${id} is recorded twice`);
+    if (!events.includes(event)) errors.push(`${at}: run ${id} has the event ${event}, which gives no run there`);
+    if (!isTime(start) || !isTime(end)) errors.push(`${at}: run ${id} has an invalid time`);
+    else if (end < start) errors.push(`${at}: run ${id} ends before it starts`);
+  }
+  return errors;
+}
+
 // The errors of one row of the record against the workflow files; `reading`: the record says where its means are from.
 function checkRow(row: Row, files: Files, workflows: Record<string, Entry>, reading: boolean): string[] {
   const errors: string[] = [];
+  if (row.files.length === 0) errors.push(`${row.name}: a row without a workflow file`);
+  for (const text of [row.name, row.note ?? '-']) {
+    if (text.trim() === '' || /[|[\]\r\n]/.test(text)) errors.push(`${row.name}: a name or note that breaks the table`);
+  }
+  const started = row.files.flatMap((file) => Object.keys(eventsOf(files[file]?.on)));
   const columns = Object.keys(row.cells);
   if (columns.length === 0) errors.push(`${row.name}: a row without a cell`);
   for (const column of columns)
@@ -452,7 +496,13 @@ function checkRow(row: Row, files: Files, workflows: Record<string, Entry>, read
   for (const [column, cell] of Object.entries(row.cells)) {
     const at = `${row.name}, ${column}`;
     if (cell.deploy && !row.deploy_jobs?.length) errors.push(`${at}: brackets without a deployment job`);
+    const allowed = row.release ? RELEASE_EVENTS : column === 'PR' ? PULL_EVENTS : BRANCH_EVENTS;
+    const events = started.filter((event) => allowed.includes(event));
+    // newest first; the start of a deployment is that of its job, which need not follow the order of the runs
+    const starts = (cell.runs ?? []).map(([, , start]) => start);
+    if (starts.some((start, i) => i > 0 && start > starts[i - 1])) errors.push(`${at}: the newest run is not first`);
     for (const { mean, runs } of [cell, cell.deploy ?? {}]) {
+      errors.push(...checkRuns(at, runs ?? [], events));
       if (mean === undefined) continue;
       if (!/^\d+\.\d$/.test(mean) || Number(mean) === 0) errors.push(`${at}: invalid mean ${mean}`);
       if (runs?.length) errors.push(`${at}: a mean beside recorded runs`);
