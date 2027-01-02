@@ -1,9 +1,12 @@
-// Prints the key under which PR CI (.github/workflows/pr.yaml) keeps the installed packages (node_modules): a digest of
-// what `npm ci` installs from: Node.js, the platform and package-lock.json.
+// Prints the key under which PR CI (.github/workflows/pr.yaml) keeps the npm downloads of an install: a digest of the
+// address and the checksum of every package that package-lock.json downloads, and of the platform, which decides the
+// optional packages among them.
 //
-// Left out are the versions of the packages of this workspace and the ranges on them: every beta release changes them in
-// package-lock.json, while node_modules only links these packages. With them in the key, no run after a release would
-// find the packages of an earlier run. Every other change of its `packages` gives a new key.
+// The packages of this workspace are linked, not downloaded, so their versions are not part of it: every beta release
+// changes them in package-lock.json, and the key of the whole file would find no download of an earlier run after it.
+//
+// npm compares each download it takes from its cache with the checksum in package-lock.json. That makes the cache safe
+// to share, so a download without a sha512 checksum is an error here.
 //
 // Usage: node scripts/ci-install-key.mjs [package-lock.json]
 import { createHash } from 'node:crypto';
@@ -13,19 +16,14 @@ import process from 'node:process';
 const lock = JSON.parse(readFileSync(process.argv[2] ?? 'package-lock.json', 'utf8'));
 if (!lock.packages) throw new Error('package-lock.json has no "packages": lockfileVersion 2 or 3 is needed');
 
-// The workspace packages: the entries outside node_modules, but the root.
-const workspaces = Object.entries(lock.packages).filter(([path]) => path !== '' && !path.includes('node_modules'));
-const names = new Set(workspaces.map(([, entry]) => entry.name));
-const RANGES = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
-for (const [, entry] of workspaces) {
-  delete entry.version;
-  for (const field of RANGES) {
-    for (const name of Object.keys(entry[field] ?? {})) if (names.has(name)) entry[field][name] = '*';
+const downloads = new Set();
+for (const [path, entry] of Object.entries(lock.packages)) {
+  // The root and the workspace packages lie outside node_modules; a link and a bundled package have no download.
+  if (!path.includes('node_modules/') || entry.link || entry.inBundle) continue;
+  if (!entry.resolved || !entry.integrity?.startsWith('sha512-')) {
+    throw new Error(`package-lock.json has no address or no sha512 checksum for ${path}`);
   }
+  downloads.add(`${entry.resolved} ${entry.integrity}`);
 }
-// ImageOS: the image of a GitHub-hosted runner, for example ubuntu24; compiled add-ons belong to its system libraries.
-// Of the lock file only `packages`, from which npm installs: the tree `dependencies` beside it in lockfileVersion 2 says
-// the same for npm 6 and repeats the ranges on workspace packages.
-const installed = JSON.stringify(lock.packages);
-const input = [process.version, process.platform, process.arch, process.env.ImageOS ?? '', installed];
+const input = [process.platform, process.arch, ...[...downloads].sort()];
 console.log(createHash('sha256').update(input.join('\n')).digest('hex').slice(0, 32));

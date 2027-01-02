@@ -104,30 +104,24 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # The installed packages of an earlier run with the same lock file, Node.js and platform. Exact key only, no
-      # restore-keys: an older tree is never taken over. The npm cache of setup-node is not used beside it: its key is
-      # the whole lock file, which every beta release changes.
-      # Restored files are not compared with the checksums of the lock file, so an earlier head of a pull request could
-      # leave a changed tree to its later heads. GitHub keeps what a pull request saves from every other pull request and
-      # from develop, whose push run tests the merged commit without it, and publish.yaml installs from npm.
-      - name: Determine the key of the installed packages
+      # The npm downloads of an earlier run whose lock file downloads the same packages. Only downloads, never an installed
+      # node_modules: npm compares each download with its checksum in the lock file, but not files that are already
+      # installed, so an earlier head of a pull request could leave changed ones to its later heads. The npm cache of
+      # setup-node is not used: its key is the whole lock file, which every beta release changes.
+      - name: Determine the key of the npm downloads
         id: install-key
         run: |
           set -euo pipefail
           key=$(node scripts/ci-install-key.mjs)
-          echo "key=pr-ci-node-modules-$key" >> "$GITHUB_OUTPUT"
+          echo "key=pr-ci-npm-downloads-$key" >> "$GITHUB_OUTPUT"
 
-      - name: Restore installed packages
-        id: installed
+      - name: Restore npm downloads
+        id: downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            node_modules
-            packages/*/node_modules
+          path: ~/.npm/_cacache
           key: ${{ steps.install-key.outputs.key }}
 
-      # In every run, also with the packages restored: npm then compares them with the manifests and the lock file and
-      # installs only what is missing.
       - name: Install packages
         run: |
           npm install --no-audit --no-fund
@@ -144,14 +138,12 @@ jobs:
           cd packages/wallet
           npx jest src/__tests__/workspace-manifests.test.ts
 
-      # Here and not at the end of the job: the lock file is checked, and the last step changes node_modules to React 19.
-      - name: Save installed packages
-        if: steps.installed.outputs.cache-hit != 'true'
+      # Only once the lock file is checked; the part `wallet` restores them as well, but does not save them.
+      - name: Save npm downloads
+        if: steps.downloads.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            node_modules
-            packages/*/node_modules
+          path: ~/.npm/_cacache
           key: ${{ steps.install-key.outputs.key }}
 
       - name: Determine scope
@@ -210,32 +202,14 @@ jobs:
 
       # @dfx.swiss/react and @dfx.swiss/react-components accept React 18 and 19 as peers. The steps above build and
       # test them with React 18 from the lock file; this step does both again with React 19. CONTRIBUTING.md, "Tests".
-      # A full run always does it. A reduced run does it when one of the two packages or a package they depend on
-      # changed, as their tests with React 18 above; scripts/pr-ci-selected.sh decides (0 selected, 1 not selected,
-      # 2 Lerna or jq failed, which fails the step). A change of check-react-19.sh itself gives a full run.
-      # Keep it the last step: on GitHub Actions the script leaves node_modules on React 19 instead of installing the
-      # tree again.
+      # It runs in every run, also a reduced one that changes neither package, so it also finds what is already red on
+      # the base. Keep it the last step: on GitHub Actions the script leaves node_modules on React 19 instead of
+      # installing the tree again. React 19 is not in the lock file, so npm has no checksum of its own for it: the npm
+      # cache of this step is an empty one, not the restored one.
       - name: Build and test the React packages on React 19
         env:
-          MODE: ${{ steps.scope.outputs.mode }}
-          BASE: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          case "$MODE" in
-            full) bash scripts/check-react-19.sh ;;
-            changed)
-              for package in @dfx.swiss/react @dfx.swiss/react-components; do
-                rc=0
-                bash scripts/pr-ci-selected.sh "$package" "origin/$BASE" || rc=$?
-                case "$rc" in
-                  0) bash scripts/check-react-19.sh; exit 0 ;;
-                  1) ;;
-                  *) exit 1 ;;
-                esac
-              done
-              ;;
-            *) echo "::error::Unknown scope mode: '$MODE'."; exit 1 ;;
-          esac
+          npm_config_cache: ${{ runner.temp }}/npm-react-19
+        run: bash scripts/check-react-19.sh
 
   wallet:
     # Named as the job `build`: the plain name on a code event, the unevaluated expression with its marks when skipped.
@@ -257,27 +231,22 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       # As in the part `packages`, which alone saves them.
-      - name: Determine the key of the installed packages
+      - name: Determine the key of the npm downloads
         id: install-key
         run: |
           set -euo pipefail
           key=$(node scripts/ci-install-key.mjs)
-          echo "key=pr-ci-node-modules-$key" >> "$GITHUB_OUTPUT"
+          echo "key=pr-ci-npm-downloads-$key" >> "$GITHUB_OUTPUT"
 
-      - name: Restore installed packages
-        id: installed
+      - name: Restore npm downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            node_modules
-            packages/*/node_modules
+          path: ~/.npm/_cacache
           key: ${{ steps.install-key.outputs.key }}
 
       # The part `packages` checks that the lock file matches the manifests; here npm ci installs it as it is, without
-      # resolving the tree again (then a lock file that does not match fails here as well). Restored packages are those
-      # of this lock file, so there is nothing to install, and the part `packages` alone finds a mismatch.
+      # resolving the tree again (a lock file that does not match fails here as well).
       - name: Install packages
-        if: steps.installed.outputs.cache-hit != 'true'
         run: |
           npm ci --no-audit --no-fund
 

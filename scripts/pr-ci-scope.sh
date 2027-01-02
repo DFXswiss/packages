@@ -45,13 +45,13 @@ fi
 # Infrastructure → full. Root-level only:
 #   lerna.json, package.json, package-lock.json, tsconfig*.json (root),
 #   .eslintrc.json, .prettierrc, any path under .github/workflows/, this script, scripts/pr-ci-selected.sh,
-#   scripts/ci-install-key.mjs (the key of the installed packages), scripts/check-react-19.sh (a reduced run may skip it),
+#   .npmrc (root; it configures every install), scripts/ci-install-key.mjs (the key of the npm downloads),
 #   scripts/coverage-exemptions-processor.js (part of the Jest config of core, react and wallet) and the scripts of the
 #   release path (version-commit.mjs, shared-version.mjs, release-ancestry.sh, record-staging-in-develop.sh), which the
 #   wallet tests run
 # Do NOT treat packages/*/package.json as infrastructure.
 rc=0
-infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.github/workflows/.+|scripts/pr-ci-scope\.sh|scripts/pr-ci-selected\.sh|scripts/ci-install-key\.mjs|scripts/check-react-19\.sh|scripts/coverage-exemptions-processor\.js|scripts/version-commit\.mjs|scripts/shared-version\.mjs|scripts/release-ancestry\.sh|scripts/record-staging-in-develop\.sh)$' <<< "$diff_all") || rc=$?
+infra=$(grep -E '^(lerna\.json|package\.json|package-lock\.json|tsconfig[^/]*\.json|\.eslintrc\.json|\.prettierrc|\.npmrc|\.github/workflows/.+|scripts/pr-ci-scope\.sh|scripts/pr-ci-selected\.sh|scripts/ci-install-key\.mjs|scripts/coverage-exemptions-processor\.js|scripts/version-commit\.mjs|scripts/shared-version\.mjs|scripts/release-ancestry\.sh|scripts/record-staging-in-develop\.sh)$' <<< "$diff_all") || rc=$?
 if (( rc >= 2 )); then
   echo "::error::grep failed while matching infrastructure paths (exit $rc)."
   exit 1
