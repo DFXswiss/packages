@@ -1,0 +1,103 @@
+{
+ "release": {
+  "develop": "staging",
+  "staging": "main"
+ },
+ "reading": {
+  "read_at": "2027-01-02",
+  "basis": "the means of recent successful runs on GitHub: 69 runs of pr.yaml on pull requests, 24 on develop, a number not recorded for publish.yaml, whose time is that of the whole run with its short job gate; the run IDs were not recorded, and the other workflows were read as 0.2 to 0.4 minutes without a value for each"
+ },
+ "rows": [
+  {
+   "name": "PR CI",
+   "files": [
+    "pr.yaml"
+   ],
+   "cells": {
+    "PR": {
+     "mean": "3.4"
+    },
+    "develop": {
+     "mean": "4.5"
+    },
+    "staging": {
+     "runs": []
+    }
+   }
+  },
+  {
+   "name": "Publish packages",
+   "files": [
+    "publish.yaml"
+   ],
+   "deploy_jobs": [
+    "publish"
+   ],
+   "cells": {
+    "develop": {
+     "runs": [],
+     "deploy": {
+      "mean": "1.9"
+     }
+    }
+   }
+  },
+  {
+   "name": "Auto Release PR",
+   "files": [
+    "auto-release-pr.yaml"
+   ],
+   "cells": {
+    "develop": {
+     "runs": []
+    },
+    "staging": {
+     "runs": []
+    }
+   }
+  },
+  {
+   "name": "Develop head CI",
+   "files": [
+    "develop-head-ci.yml"
+   ],
+   "cells": {
+    "develop": {
+     "runs": []
+    }
+   }
+  },
+  {
+   "name": "Release source branch",
+   "files": [
+    "release-source.yml"
+   ],
+   "note": "release PR only",
+   "release": true,
+   "cells": {
+    "staging": {
+     "runs": []
+    },
+    "main": {
+     "runs": []
+    }
+   }
+  },
+  {
+   "name": "Release gate",
+   "files": [
+    "release-gate.yml"
+   ],
+   "note": "release PR into main only",
+   "release": true,
+   "cells": {
+    "main": {
+     "runs": []
+    }
+   }
+  }
+ ],
+ "others": [
+  "storybook.yml"
+ ]
+}
