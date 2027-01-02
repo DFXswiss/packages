@@ -59,6 +59,20 @@ import { WalletError } from '../util/errors';
 import fixture from './fixtures/waystone-triple-v2.json';
 import { FakeWalletServer } from './helpers/fake-wallet-server';
 import { httpError } from './helpers/http-error';
+import { remember } from './helpers/remember';
+
+// A SHRINCS signature takes a third of a second and depends on nothing but its input: the keys, the payment and the two
+// signatures before it. With a fixed auxiliary randomness for those two, the same payment of the same account, which
+// almost every send here signs, computes it once. Every check of a signature still runs; the tests of
+// WaystoneLiveWallet sign with fresh randomness through the same code.
+const signInput = waystone.signWaystoneTripleInput;
+beforeAll(async () => {
+  remember(await loadShrincs(), 'signStateless');
+  jest
+    .spyOn(waystone, 'signWaystoneTripleInput')
+    .mockImplementation((signing) => signInput({ ...signing, auxRand: new Uint8Array(32) }));
+});
+afterAll(() => jest.restoreAllMocks());
 
 const families = { bitcoin: true, spark: false, evm: false };
 // The tests set the switches themselves; no shipped value is pinned.

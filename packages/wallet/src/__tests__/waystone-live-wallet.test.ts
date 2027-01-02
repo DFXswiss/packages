@@ -68,6 +68,8 @@ const UTXOS: WaystoneLiveUtxo[] = [
   { txid: '11'.repeat(32), vout: 0, amountSats: 30_000, height: 101, confirmations: 5 },
   { txid: '22'.repeat(32), vout: 1, amountSats: 20_000, height: 102, confirmations: 4 },
 ];
+/** The same balance in one coin, where a test is about the answer to a submit: every coin costs one more signature. */
+const ONE_COIN: WaystoneLiveUtxo[] = [{ ...UTXOS[0], amountSats: 50_000 }];
 
 interface PrepareParts {
   utxos: WaystoneLiveUtxo[];
@@ -80,8 +82,8 @@ interface PrepareParts {
 const txidOf = (hex: string) =>
   bytesToHex(sha256(sha256(serializeRawTx(parseRawTx(hexToBytes(hex)), false))).reverse());
 
-/** The wallet over its own fresh keys and a wallet-api stand-in with real prepares. */
-async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
+/** The wallet over its own fresh keys and a wallet-api stand-in with real prepares of the coins `utxos`. */
+async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}, utxos = UTXOS) {
   const api = {
     waystoneLiveAddress: jest.fn(async (_request: WalletWaystoneLiveAddressRequest) => registered),
     waystoneLiveFaucet: jest.fn(async () => queued),
@@ -125,7 +127,7 @@ async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
     address,
     keyType: KEY_TYPE,
     balanceSats: 50_000,
-    utxos: UTXOS.map((utxo) => ({ ...utxo })),
+    utxos: utxos.map((utxo) => ({ ...utxo })),
     mode: 'isolated',
     faucet: { available: true, remaining: 2, nextAt: null, requests: [faucetEntry] },
     payments: [payment],
@@ -135,7 +137,7 @@ async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
   };
 
   const parts = (): PrepareParts => ({
-    utxos: UTXOS,
+    utxos,
     outputs: [
       { script: DESTINATION_SPK, amount: 40_000 },
       { script: spk, amount: 9_000 },
@@ -201,8 +203,8 @@ async function setup(extra: Partial<WaystoneLiveWalletOptions> = {}) {
 }
 
 /** `setup` with the address registered, as every faucet and send needs it. */
-async function ready() {
-  const s = await setup();
+async function ready(utxos = UTXOS) {
+  const s = await setup({}, utxos);
   await s.wallet.address();
   return s;
 }
@@ -294,7 +296,7 @@ describe('WaystoneLiveWallet', () => {
     ['no status', { status: undefined }],
     ['another status', { status: 'rejected' }],
   ])('leaves the outcome open for a submit answer with %s, and submits once', async (_name, change) => {
-    const s = await ready();
+    const s = await ready(ONE_COIN);
     s.api.waystoneLiveSubmit.mockImplementationOnce(
       async ({ signedTx }) =>
         ({ ...s.submitted, txid: txidOf(signedTx), ...change }) as unknown as WaystoneLiveSendResult,
@@ -320,7 +322,7 @@ describe('WaystoneLiveWallet', () => {
       Object.assign(new Error('x'), { code: 'WaystoneWitnessInvalid', statusCode }),
     ]),
   ])('leaves the outcome open after %s, and submits once', async (_name, cause) => {
-    const s = await ready();
+    const s = await ready(ONE_COIN);
     s.api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
     const error = await failure(() => s.wallet.send(PAYMENT));
     expect(error.code).toBe('waystone-live-submit-unknown');
@@ -337,7 +339,7 @@ describe('WaystoneLiveWallet', () => {
     ['400 with the same status in the body', 400, 400, 'waystone-live-submit-refused'],
     ['400 without a status in the body', 400, undefined, 'waystone-live-submit-refused'],
   ])('reads the answer of the real client: %s', async (_name, status, statusCode, code) => {
-    const s = await ready();
+    const s = await ready(ONE_COIN);
     const cause = await httpError(status, { statusCode, code: 'WaystoneWitnessInvalid', message: 'x' });
     s.api.waystoneLiveSubmit.mockRejectedValueOnce(cause);
     const error = await failure(() => s.wallet.send(PAYMENT));
@@ -367,7 +369,7 @@ describe('WaystoneLiveWallet', () => {
   });
 
   it('reports 503 WaystoneNodeUnavailable of a submit as not sent: wallet-api answers it before it queues', async () => {
-    const s = await ready();
+    const s = await ready(ONE_COIN);
     s.api.waystoneLiveSubmit.mockRejectedValueOnce(new ApiException(503, 'no node', 'WaystoneNodeUnavailable'));
     expect((await failure(() => s.wallet.send(PAYMENT))).code).toBe('waystone-node-unavailable');
   });
@@ -577,7 +579,7 @@ describe('WaystoneLiveWallet', () => {
     ['WaystoneWitnessInvalid', 'waystone-live-submit-refused'],
     ['SessionInvalid', 'waystone-request-failed'],
   ] as [unknown, WaystoneLiveErrorCode][])('maps the wallet-api error %s to %s', async (apiCode, walletCode) => {
-    const s = await ready();
+    const s = await ready(ONE_COIN);
     const refusal = Object.assign(new Error('refused'), { code: apiCode, statusCode: 409 });
     const runs = {
       waystoneLiveAddress: () => s.wallet.address(),
