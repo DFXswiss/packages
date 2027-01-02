@@ -5,14 +5,14 @@ const mockUseContext = jest.fn();
 
 let currentAssets: unknown[] = [];
 let stateCalls = 0;
-let effects: (() => void)[] = [];
+let effects: (() => (() => void) | undefined)[] = [];
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
   useMemo: (factory: () => unknown) => factory(),
   useContext: (context: unknown) => mockUseContext(context),
   // The effect runs when the test calls it, so the promise chain of the load is under its control.
-  useEffect: (effect: () => void) => {
+  useEffect: (effect: () => (() => void) | undefined) => {
     effects.push(effect);
   },
   // useState order in the provider: assets, assetsLoading
@@ -40,16 +40,23 @@ const eth = { ...no, name: 'ETH', blockchain: Blockchain.ETHEREUM, sellable: tru
 const soon = { ...no, name: 'SOON', blockchain: Blockchain.BITCOIN, comingSoon: true, sortOrder: 2 };
 const hidden = { ...no, name: 'HIDDEN', blockchain: Blockchain.BITCOIN };
 
+const unavailable = { statusCode: 503, message: 'backend-api unavailable' };
+const networkError = { statusCode: 0, message: 'Network error: Failed to fetch' };
+
 function render(props: { includePrivateAssets?: boolean } = {}) {
   stateCalls = 0;
   effects = [];
   return AssetContextProvider(props as never).props.value;
 }
 
-/** Runs the provider's load and waits until its promise chain (then, catch, finally) has settled. */
-async function load(): Promise<void> {
-  effects.forEach((effect) => effect());
-  await new Promise((resolve) => setTimeout(resolve, 0));
+/** Lets the answer of the request in flight arrive, without moving the clock. */
+const answer = () => jest.advanceTimersByTimeAsync(0);
+
+/** Runs the provider's load and waits for the answer of its first attempt. Returns the unmount of the provider. */
+async function load(): Promise<() => void> {
+  const cleanups = effects.map((effect) => effect());
+  await answer();
+  return () => cleanups.forEach((cleanup) => cleanup?.());
 }
 
 describe('AssetContextProvider', () => {
@@ -57,17 +64,22 @@ describe('AssetContextProvider', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    jest.useFakeTimers();
     currentAssets = [];
     consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
-  afterEach(() => consoleError.mockRestore());
+  afterEach(() => {
+    consoleError.mockRestore();
+    jest.useRealTimers();
+  });
 
   it('loads the assets once, keeps those offered in some way and sorts them by their order', async () => {
     // This order makes the sort meet an asset without an order on both sides of the comparison.
     mockGetApiAssets.mockResolvedValue([eth, btc, soon, hidden]);
     render();
     await load();
+    await jest.advanceTimersByTimeAsync(60000);
     expect(mockGetApiAssets).toHaveBeenCalledTimes(1);
     expect(mockGetApiAssets).toHaveBeenCalledWith(undefined, false);
     expect(mockSetAssetsLoading.mock.calls).toEqual([[true], [false]]);
@@ -82,22 +94,76 @@ describe('AssetContextProvider', () => {
     expect(mockGetApiAssets).toHaveBeenCalledWith(undefined, true);
   });
 
-  it('a failed list (503 of the API) is logged and leaves no unhandled rejection; the list stays as it was', async () => {
-    const failure = { statusCode: 503, message: 'backend-api unavailable' };
-    mockGetApiAssets.mockRejectedValue(failure);
+  it.each([
+    ['a 503', unavailable],
+    ['a network error', networkError],
+  ])('asks again after %s, and the assets arrive', async (_name, failure) => {
+    mockGetApiAssets.mockRejectedValueOnce(failure).mockResolvedValue([btc]);
+    render();
+    await load();
+    expect(mockSetAssetsLoading.mock.calls).toEqual([[true]]);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(mockGetApiAssets).toHaveBeenCalledTimes(2);
+    expect(mockSetAssets.mock.calls).toEqual([[[btc]]]);
+    expect(mockSetAssetsLoading.mock.calls).toEqual([[true], [false]]);
+    expect(consoleError).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 403])('asks exactly once after a %d and is not loading afterwards', async (statusCode) => {
+    const refusal = { statusCode, message: 'refused' };
+    mockGetApiAssets.mockRejectedValue(refusal);
+    render();
+    await load();
+    await jest.advanceTimersByTimeAsync(60000);
+
+    expect(mockGetApiAssets).toHaveBeenCalledTimes(1);
+    expect(mockSetAssets).not.toHaveBeenCalled();
+    expect(mockSetAssetsLoading.mock.calls).toEqual([[true], [false]]);
+    expect(consoleError.mock.calls).toEqual([[refusal]]);
+  });
+
+  it('a list that keeps failing (503) is asked six times in 30 s, then logged; the list stays', async () => {
+    mockGetApiAssets.mockRejectedValue(unavailable);
     const unhandled = jest.fn();
     process.on('unhandledRejection', unhandled);
     try {
       render();
       await load();
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await jest.advanceTimersByTimeAsync(29999);
+      expect(mockGetApiAssets).toHaveBeenCalledTimes(5);
+      expect(mockSetAssetsLoading.mock.calls).toEqual([[true]]);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockGetApiAssets).toHaveBeenCalledTimes(6);
+      await jest.advanceTimersByTimeAsync(600000);
     } finally {
       process.off('unhandledRejection', unhandled);
     }
     expect(unhandled).not.toHaveBeenCalled();
-    expect(consoleError).toHaveBeenCalledWith(failure);
+    expect(mockGetApiAssets).toHaveBeenCalledTimes(6);
+    expect(consoleError.mock.calls).toEqual([[unavailable]]);
     expect(mockSetAssets).not.toHaveBeenCalled();
     expect(mockSetAssetsLoading.mock.calls).toEqual([[true], [false]]);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('an unmount (or a new session) ends the attempts, and a late answer is not written', async () => {
+    mockGetApiAssets.mockRejectedValueOnce(unavailable).mockResolvedValue([btc]);
+    render();
+    const unmount = await load();
+    unmount();
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(mockGetApiAssets).toHaveBeenCalledTimes(1);
+    expect(mockSetAssetsLoading.mock.calls).toEqual([[true], [false]]);
+
+    render();
+    const cleanups = effects.map((effect) => effect());
+    cleanups.forEach((cleanup) => cleanup?.());
+    await answer();
+
+    expect(mockGetApiAssets).toHaveBeenCalledTimes(2);
+    expect(mockSetAssets).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it('getAssets filters by blockchain and by each flag of the filter', () => {

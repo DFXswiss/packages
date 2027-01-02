@@ -46,6 +46,10 @@ export { useChain } from './hooks/chain.hook';
 export { useSupportChat } from './hooks/support.hook';
 export { useAccountAccess } from './hooks/account-access.hook';
 
+// The bounded retry of a load that is made once, as the contexts use it
+export { retryLoad, isRetryableLoadError, LOAD_RETRY_PAUSES_MS } from './load-retry';
+export type { RetryLoadHandlers } from './load-retry';
+
 // Definitions
 export { CheckStatus, AmlReason } from './definitions/aml';
 export {

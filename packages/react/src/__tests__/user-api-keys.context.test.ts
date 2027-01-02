@@ -16,6 +16,7 @@ jest.mock('react', () => ({
   useCallback: (fn: unknown) => fn,
   useMemo: (factory: () => unknown) => factory(),
   useEffect: () => undefined,
+  useRef: (initial: unknown) => ({ current: initial }),
   // useState order in the provider: user, isUserLoading, isUserUpdating
   useState: (initial: unknown) => {
     const setters = [mockSetUser, mockSetIsUserLoading, mockSetIsUserUpdating];
