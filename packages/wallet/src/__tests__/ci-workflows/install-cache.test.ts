@@ -58,17 +58,41 @@ describe('ci-install-key.mjs', () => {
     expect(release).toBe(key());
   });
 
-  it('stays the same for the real lock file after a release, and changes with a package it installs', () => {
-    const text = readFileSync(join(ROOT, 'package-lock.json'), 'utf8');
-    const { packages } = JSON.parse(text);
-    const { version } = packages['packages/core'];
-    const released = text.split(version).join(`${version}9`);
-    expect(JSON.parse(released).packages['packages/wallet'].dependencies['@dfx.swiss/core']).toBe(`^${version}9`);
-    const before = run(JSON.parse(text)).stdout;
-    expect(before).toMatch(/^[0-9a-f]{32}\n$/);
-    expect(run(JSON.parse(released)).stdout).toBe(before);
-    packages['node_modules/lerna'].version += '9';
-    expect(run({ packages }).stdout).not.toBe(before);
+  // The real lock file with every workspace package at one version, as a release writes it: in `packages` and, for
+  // lockfileVersion 2, in the ranges of the tree `dependencies`. Only workspace packages change, never another package
+  // that has the same version.
+  const releasedAt = (version: string) => {
+    const content = JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'));
+    const own = Object.entries<any>(content.packages)
+      .filter(([path]) => path !== '' && !path.includes('node_modules'))
+      .map(([, pkg]) => pkg);
+    const names = own.map((pkg) => pkg.name as string);
+    const setRanges = (ranges: Record<string, string> = {}) => {
+      for (const name of names) if (name in ranges) ranges[name] = `^${version}`;
+    };
+    for (const pkg of own) {
+      pkg.version = version;
+      for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) setRanges(pkg[field]);
+    }
+    for (const name of names) setRanges(content.dependencies?.[name]?.requires);
+    return content;
+  };
+
+  it('stays the same for the real lock file from release to release, beta or stable', () => {
+    const now = run(JSON.parse(readFileSync(join(ROOT, 'package-lock.json'), 'utf8'))).stdout;
+    expect(now).toMatch(/^[0-9a-f]{32}\n$/);
+    for (const version of ['2.0.0-beta.67', '2.0.0', '2.0.1-beta.0']) {
+      const content = releasedAt(version);
+      expect(content.packages['packages/wallet'].dependencies['@dfx.swiss/core']).toBe(`^${version}`);
+      expect([version, run(content).stdout]).toEqual([version, now]);
+    }
+  });
+
+  it('changes for the real lock file with a package it installs', () => {
+    const content = releasedAt('2.0.0');
+    const before = run(content).stdout;
+    content.packages['node_modules/lerna'].version += '9';
+    expect(run(content).stdout).not.toBe(before);
   });
 
   it('changes with everything else an install depends on', () => {

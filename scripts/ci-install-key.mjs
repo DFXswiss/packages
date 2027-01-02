@@ -3,7 +3,7 @@
 //
 // Left out are the versions of the packages of this workspace and the ranges on them: every beta release changes them in
 // package-lock.json, while node_modules only links these packages. With them in the key, no run after a release would
-// find the packages of an earlier run. Every other change of package-lock.json gives a new key.
+// find the packages of an earlier run. Every other change of its `packages` gives a new key.
 //
 // Usage: node scripts/ci-install-key.mjs [package-lock.json]
 import { createHash } from 'node:crypto';
