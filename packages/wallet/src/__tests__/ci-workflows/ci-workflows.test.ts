@@ -29,7 +29,7 @@ import {
   parseCell,
   runsIn,
 } from './check';
-import { Row, TimesRecord, render } from './measurements';
+import { Cell, Row, Run, TimesRecord, render } from './measurements';
 
 const ROOT = join(__dirname, '..', '..', '..', '..', '..');
 const DIR = join(ROOT, '.github', 'workflows');
@@ -68,6 +68,16 @@ describe('the real repository', () => {
     expect(release).toEqual(['release-source.yml', 'release-gate.yml']);
   });
 
+  it('the publish cell shows the time of its checks and, in brackets, that of its deployment', () => {
+    const shows = (cell: Cell = {}) => [cell.runs !== undefined || cell.mean !== undefined, cell.deploy !== undefined];
+    const publish = record.rows.find((row) => row.files.includes('publish.yaml'));
+    expect(Object.keys(publish?.cells ?? {})).toEqual(['develop']);
+    const cell = publish?.cells.develop;
+    expect(shows(cell)).toEqual([true, true]);
+    expect(shows({ deploy: cell?.deploy })).toEqual([false, true]);
+    expect(shows({ ...cell, deploy: undefined })).toEqual([true, false]);
+  });
+
   it('manual-only and disabled workflows start nothing automatically', () => {
     const files = repoFiles();
     for (const [file, doc] of Object.entries(files)) {
@@ -102,8 +112,8 @@ describe('the real repository', () => {
 });
 
 // A small repository: a build workflow with pushes, pull requests and a dispatch, a gate on default-branch events,
-// a scheduled dispatcher, a manual one, a disabled deploy (storybook.yml is in DISABLED), a workflow whose jobs only
-// skip, and a GitHub-managed workflow.
+// a scheduled dispatcher, a manual one, a disabled deploy (storybook.yml is in DISABLED) and a workflow whose jobs only
+// skip.
 const FILES: Files = {
   'build.yml': {
     on: {
@@ -150,8 +160,8 @@ const RECORD: TimesRecord = {
         PR: { mean: '1.0' },
         develop: {
           runs: [
-            [1, 'push', '2027-01-02T10:00:00Z', '2027-01-02T10:02:00Z'],
             [2, 'push', '2027-01-02T11:00:00Z', '2027-01-02T11:03:00Z'],
+            [1, 'push', '2027-01-02T10:00:00Z', '2027-01-02T10:02:00Z'],
           ],
         },
         main: { runs: [] },
@@ -268,6 +278,69 @@ describe('checkTable', () => {
     const both = { ...cells('Build'), develop: { ...cells('Build')?.develop, mean: '2.5' } };
     has(check(row('Build', { cells: both })), 'Build, develop: a mean beside recorded runs');
     has(check({ ...RECORD, reading: undefined }), 'Gate, develop: a mean without its source');
+  });
+
+  it.each([
+    ['missing', null],
+    ['empty', {}],
+    ['without a real date', { read_at: '2027-02-30', basis: 'a reading' }],
+    ['with a time for a date', { read_at: '2027-01-02T10:00:00Z', basis: 'a reading' }],
+    ['with a blank basis', { read_at: '2027-01-02', basis: ' ' }],
+    ['with a basis that is no text', { read_at: '2027-01-02', basis: 1 }],
+  ])('fails on a source of the means that is %s', (_, reading) => {
+    const errors = check({ ...RECORD, reading: reading as TimesRecord['reading'] });
+    has(errors, 'reading needs a real date');
+    has(errors, 'Gate, develop: a mean without its source');
+  });
+
+  it('fails on a row without a file, and on a name or note that breaks the table', () => {
+    const free: Row = { name: 'Free', files: [], cells: { PR: { mean: '1.0' } } };
+    has(check({ ...RECORD, rows: [...RECORD.rows, free] }), 'Free: a row without a workflow file');
+    for (const text of ['a | b', 'a\nb', 'a\rb', 'a] b', 'a [b', ' ']) {
+      has(check(row('Cron', { name: text })), 'a name or note that breaks the table');
+      has(check(row('Cron', { note: text })), 'Cron: a name or note that breaks the table');
+    }
+  });
+
+  // A run that starts at a minute of an hour and ends at another.
+  const ran = (id: number, start = 0, end = start, event = 'push'): Run => {
+    const time = (minute: number) => `2027-01-02T10:${String(minute).padStart(2, '0')}:00Z`;
+    return [id, event, time(start), time(end)];
+  };
+  const develop = (runs: Run[]) => check(row('Build', { cells: { ...cells('Build'), develop: { runs } } }));
+
+  it('accepts 20 recorded runs, the newest first, also of a deployment and of every event of a column', () => {
+    const runs = Array.from({ length: 20 }, (_, i) => ran(100 - i, 40 - i, 45));
+    expect(develop(runs)).toEqual([]);
+    has(develop([...runs, ran(1)]), 'Build, develop: 21 runs, at most 20');
+    const pulls = [ran(2, 5, 6, 'workflow_dispatch'), ran(1, 0, 1, 'pull_request')];
+    expect(check(row('Build', { cells: { ...cells('Build'), PR: { runs: pulls } } }))).toEqual([]);
+    const ships = [ran(1, 0, 1, 'workflow_run'), ran(2, 5, 6, 'workflow_run')];
+    expect(check(row('Gate', { cells: { ...cells('Gate'), develop: { deploy: { runs: ships } } } }))).toEqual([]);
+  });
+
+  it('fails on a recorded run that cannot be one', () => {
+    for (const id of [0, -1, 1.5, NaN, '1']) has(develop([ran(id as number)]), `Build, develop: ${id} is no run ID`);
+    has(develop([ran(1, 5), ran(1, 4)]), 'run 1 is recorded twice');
+    has(develop([ran(1, 4), ran(2, 5)]), 'Build, develop: the newest run is not first');
+    has(develop([ran(1, 5, 3)]), 'run 1 ends before it starts');
+    const [, , time] = ran(1);
+    for (const bad of ['', '2027-01-02', '2027-02-30T10:00:00Z', '2027-01-02T25:00:00Z', '2027-01-02T10:00:00+01:00']) {
+      has(develop([[1, 'push', bad, time]]), 'run 1 has an invalid time');
+      has(develop([[1, 'push', time, bad]]), 'run 1 has an invalid time');
+    }
+  });
+
+  it('fails on a recorded run whose event gives no run in the column', () => {
+    // build.yml has no schedule, and its pull requests and runs by hand belong to the column PR
+    for (const event of ['schedule', 'pull_request', 'workflow_dispatch'])
+      has(develop([ran(1, 0, 1, event)]), `run 1 has the event ${event}, which gives no run there`);
+    const pull = { ...cells('Build'), PR: { runs: [ran(1)] } };
+    has(check(row('Build', { cells: pull })), 'Build, PR: run 1 has the event push');
+    const release = { release: true, cells: { main: { runs: [ran(1)] } } };
+    has(check(row('Build', release)), 'Build, main: run 1 has the event push');
+    const gate = { ...cells('Gate'), develop: { deploy: { runs: [ran(1)] } } };
+    has(check(row('Gate', { cells: gate })), 'Gate, develop: run 1 has the event push');
   });
 
   it('fails on a workflow file without a WORKFLOWS entry, or an entry without a file', () => {
