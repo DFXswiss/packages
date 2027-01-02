@@ -27,7 +27,10 @@ describe('ci-install-key.mjs', () => {
     packages: {
       '': { name: 'ws', version: '0.1.0', workspaces: ['packages/*'], devDependencies: { lerna: '^9.0.0' } },
       'node_modules/@x/core': { resolved: 'packages/core', link: true },
+      'node_modules/@x/wallet': { resolved: 'packages/wallet', link: true },
+      'node_modules/inner': { resolved: 'node_modules/lerna/inner', link: true },
       'node_modules/lerna': { version: '9.0.0', resolved, integrity: 'sha512-a' },
+      'node_modules/lerna/inner': { version: '1.0.0' },
       'node_modules/lerna/node_modules/in': { version: '1.0.0', inBundle: true },
       'packages/core': { name: '@x/core', version: '1.0.0', dependencies: { lib: '^1.0.0' } },
       'packages/core/node_modules/lib': { version: '1.0.0', resolved, integrity: 'sha512-b' },

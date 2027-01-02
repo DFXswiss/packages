@@ -16,10 +16,13 @@ import process from 'node:process';
 const lock = JSON.parse(readFileSync(process.argv[2] ?? 'package-lock.json', 'utf8'));
 if (!lock.packages) throw new Error('package-lock.json has no "packages": lockfileVersion 2 or 3 is needed');
 
+// Without a download of their own: the root, a link, what it points to (a package of this workspace or a folder inside
+// another package) and a bundled package.
+const entries = Object.entries(lock.packages);
+const linked = new Set(entries.filter(([, entry]) => entry.link).map(([, entry]) => entry.resolved));
 const downloads = new Set();
-for (const [path, entry] of Object.entries(lock.packages)) {
-  // The root and the workspace packages lie outside node_modules; a link and a bundled package have no download.
-  if (!path.includes('node_modules/') || entry.link || entry.inBundle) continue;
+for (const [path, entry] of entries) {
+  if (path === '' || entry.link || linked.has(path) || entry.inBundle) continue;
   if (!entry.resolved || !entry.integrity?.startsWith('sha512-')) {
     throw new Error(`package-lock.json has no address or no sha512 checksum for ${path}`);
   }
