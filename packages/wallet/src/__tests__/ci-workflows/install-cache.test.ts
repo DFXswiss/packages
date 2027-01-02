@@ -105,7 +105,7 @@ describe('the installed packages in pr.yaml', () => {
 
   it('saves them once, after the lock file is checked and before a step may change them', () => {
     const all = ['start', 'packages', 'wallet', 'build'].flatMap(steps);
-    const saves = all.filter((s) => s.uses?.startsWith('actions/cache/') && !s.uses.startsWith('actions/cache/restore@'));
+    const saves = all.filter((s) => /^actions\/cache(@|\/save@)/.test(s.uses ?? ''));
     const index = at('packages', 'Save installed packages');
     expect(saves).toEqual([steps('packages')[index]]);
     expect(saves[0].uses).toMatch(/^actions\/cache\/save@[0-9a-f]{40}$/);
@@ -146,10 +146,7 @@ describe('the React 19 check in pr.yaml', () => {
   });
 
   it('runs when only the second package is selected', () => {
-    expect(run('changed', { [REACT]: 1, [COMPONENTS]: 0 })).toEqual([
-      0,
-      [asked(REACT), asked(COMPONENTS), 'react 19'],
-    ]);
+    expect(run('changed', { [REACT]: 1, [COMPONENTS]: 0 })).toEqual([0, [asked(REACT), asked(COMPONENTS), 'react 19']]);
   });
 
   it('is left out when neither is selected', () => {
