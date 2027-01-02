@@ -103,7 +103,24 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+
+      # The npm downloads of an earlier run whose lock file downloads the same packages. Only downloads, never an installed
+      # node_modules: npm compares each download with its checksum in the lock file, but not files that are already
+      # installed, so an earlier head of a pull request could leave changed ones to its later heads. The npm cache of
+      # setup-node is not used: its key is the whole lock file, which every beta release changes.
+      - name: Determine the key of the npm downloads
+        id: install-key
+        run: |
+          set -euo pipefail
+          key=$(node scripts/ci-install-key.mjs)
+          echo "key=pr-ci-npm-downloads-$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore npm downloads
+        id: downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.install-key.outputs.key }}
 
       - name: Install packages
         run: |
@@ -120,6 +137,14 @@ jobs:
           fi
           cd packages/wallet
           npx jest src/__tests__/workspace-manifests.test.ts
+
+      # Only once the lock file is checked; the part `wallet` restores them as well, but does not save them.
+      - name: Save npm downloads
+        if: steps.downloads.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.install-key.outputs.key }}
 
       - name: Determine scope
         id: scope
@@ -177,9 +202,13 @@ jobs:
 
       # @dfx.swiss/react and @dfx.swiss/react-components accept React 18 and 19 as peers. The steps above build and
       # test them with React 18 from the lock file; this step does both again with React 19. CONTRIBUTING.md, "Tests".
-      # Keep it the last step: on GitHub Actions the script leaves node_modules on React 19 instead of installing the
-      # tree again.
+      # It runs in every run, also a reduced one that changes neither package, so it also finds what is already red on
+      # the base. Keep it the last step: on GitHub Actions the script leaves node_modules on React 19 instead of
+      # installing the tree again. React 19 is not in the lock file, so npm has no checksum of its own for it: the npm
+      # cache of this step is an empty one, not the restored one.
       - name: Build and test the React packages on React 19
+        env:
+          npm_config_cache: ${{ runner.temp }}/npm-react-19
         run: bash scripts/check-react-19.sh
 
   wallet:
@@ -200,7 +229,20 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
+
+      # As in the part `packages`, which alone saves them.
+      - name: Determine the key of the npm downloads
+        id: install-key
+        run: |
+          set -euo pipefail
+          key=$(node scripts/ci-install-key.mjs)
+          echo "key=pr-ci-npm-downloads-$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore npm downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm/_cacache
+          key: ${{ steps.install-key.outputs.key }}
 
       # The part `packages` checks that the lock file matches the manifests; here npm ci installs it as it is, without
       # resolving the tree again (a lock file that does not match fails here as well).
