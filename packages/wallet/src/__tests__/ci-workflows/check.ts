@@ -443,20 +443,22 @@ function isTime(text: unknown): text is string {
 }
 
 function isSource(reading: any): boolean {
-  return isTime(`${reading?.read_at}T00:00:00Z`) && typeof reading.basis === 'string' && reading.basis.trim() !== '';
+  const { read_at, basis } = reading ?? {};
+  return typeof read_at === 'string' && isTime(`${read_at}T00:00:00Z`) && typeof basis === 'string' && !!basis.trim();
 }
 
-// The newest runs a cell holds, and the events of the runs that belong to a column: those scripts/ci_workflow_table.py
-// of DFXswiss/agent measures.
+// The newest runs a cell holds, its checks and its deployment together, and the events of the runs that belong to a
+// column: those scripts/ci_workflow_table.py of DFXswiss/agent measures.
 const MAX_RUNS = 20;
 const BRANCH_EVENTS = ['push', 'schedule', 'workflow_run'];
 const PULL_EVENTS = ['pull_request', 'workflow_dispatch', 'issue_comment'];
 const RELEASE_EVENTS = ['pull_request', 'workflow_dispatch'];
 
+const isPart = (part: unknown): boolean => typeof part === 'object' && part !== null && !Array.isArray(part);
+
 // The errors of the recorded runs of one part of a cell; `events`: the events a run of this cell may have.
 function checkRuns(at: string, runs: Run[], events: string[]): string[] {
   const errors: string[] = [];
-  if (runs.length > MAX_RUNS) errors.push(`${at}: ${runs.length} runs, at most ${MAX_RUNS}`);
   const ids = runs.map(([id]) => id);
   for (const [id, event, start, end] of runs) {
     if (!Number.isSafeInteger(id) || id <= 0) errors.push(`${at}: ${id} is no run ID`);
@@ -496,6 +498,10 @@ function checkRow(row: Row, files: Files, workflows: Record<string, Entry>, read
   for (const [column, cell] of Object.entries(row.cells)) {
     const at = `${row.name}, ${column}`;
     if (cell.deploy && !row.deploy_jobs?.length) errors.push(`${at}: brackets without a deployment job`);
+    if ('deploy' in cell && !isPart(cell.deploy)) errors.push(`${at}: a deployment that is no record`);
+    // a run that checks and deploys stands in both parts
+    const ids = new Set([...(cell.runs ?? []), ...(cell.deploy?.runs ?? [])].map(([id]) => id));
+    if (ids.size > MAX_RUNS) errors.push(`${at}: ${ids.size} runs, at most ${MAX_RUNS}`);
     const allowed = row.release ? RELEASE_EVENTS : column === 'PR' ? PULL_EVENTS : BRANCH_EVENTS;
     const events = started.filter((event) => allowed.includes(event));
     // newest first; the start of a deployment is that of its job, which need not follow the order of the runs
